@@ -632,6 +632,22 @@ input[type='checkbox'] {
   }
 }
 
+/* 最后一档：窗口拉到最小（1180）同时开着 140% 缩放时，列表区只剩约 410px，
+   上面那套六列要 458px 才够 —— 硬挤就会横向溢出，行尾「⋯」被右侧详情面板压住，
+   正是这次要修的那个症状。这一档把「标记」列也收起来，只留「名字 + 顺序 + 操作」：
+   标记的含义窄屏下仍能从筛选器（未关联 / 有问题）和详情面板里看到，不必占一格宽度。 */
+@container (max-width: 470px) {
+  .thead,
+  .trow {
+    grid-template-columns: 30px 42px minmax(100px, 1fr) 56px 116px;
+  }
+
+  .thead .col-flags,
+  .trow .col-flags {
+    display: none;
+  }
+}
+
 .thead {
   height: 32px;
   flex: 0 0 32px;
