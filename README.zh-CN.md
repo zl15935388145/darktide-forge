@@ -4,7 +4,7 @@
 
 v0.2.0 · Windows 10/11 x64 · 中文界面 / English UI
 
-> 界面截图见 [N 网模组页](https://www.nexusmods.com/warhammer40kdarktide/mods/1790)。
+> 界面截图见 [N 网模组页](https://www.nexusmods.com/warhammer40kdarktide/mods/1790)。本仓库有意不放界面截图：每张程序截图里都会带上第三方模组的封面，那些图不属于本项目。
 
 > **非官方工具。** 本项目是个人开发的社区工具，与 Fatshark、Games Workshop、Nexus Mods 没有任何隶属、授权或背书关系。《战锤 40K：暗潮》及相关名称、标识归各自权利人所有；程序里显示的模组名称、简介与封面属于各模组作者，仅在本机展示，不随本程序分发。
 
