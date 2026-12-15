@@ -1,0 +1,74 @@
+appId: com.darktideforge.app
+productName: Darktide Forge
+directories:
+  output: release
+# 打包完、封 NSIS 前用 rcedit 补图标与版本资源（signAndEditExecutable: false 会跳过这一步）
+afterPack: scripts/afterPack.cjs
+# Electron 自带 50 多个语言包（40 MB），只留界面用得到的三种
+electronLanguages:
+  - zh-CN
+  - zh-TW
+  - en-US
+files:
+  - out/**
+  - package.json
+  # 原生运行时只留本平台：darwin / linux / win32-arm64 在 Windows x64 包上一行都用不到，
+  # 光这三份 onnxruntime 就 174 MB
+  - '!node_modules/onnxruntime-node/bin/napi-v3/darwin/**'
+  - '!node_modules/onnxruntime-node/bin/napi-v3/linux/**'
+  - '!node_modules/onnxruntime-node/bin/napi-v3/win32/arm64/**'
+  # DirectML 是 GPU 推理用的 17.7 MB 依赖，我们只在本机 CPU 上跑翻译，用不到
+  - '!node_modules/onnxruntime-node/bin/napi-v3/win32/x64/DirectML.dll'
+  # Node 侧加载的是 onnxruntime-node；onnxruntime-web 只给浏览器用，光 wasm 就 90 MB
+  - '!node_modules/onnxruntime-web/**'
+  # 模型加载走 node 构建，浏览器版产物与 sourcemap 都不用跟包
+  - '!node_modules/@huggingface/transformers/dist/transformers.web*'
+  - '!node_modules/@huggingface/transformers/dist/transformers.js'
+  - '!node_modules/@huggingface/transformers/dist/transformers.min.js'
+  - '!node_modules/@huggingface/transformers/dist/ort-wasm*'
+  - '!**/*.map'
+# 离线翻译用的 onnxruntime 是原生模块：.node 文件留在 asar 里运行时会加载失败，
+# 必须解压出来 —— 只解本平台那一份，别把 mac/linux 也铺到磁盘上。
+# 模型本身不进包（首次使用下载 114 MB 到 userData）
+asarUnpack:
+  - node_modules/onnxruntime-node/bin/napi-v3/win32/x64/**
+extraResources:
+  # 托盘图标：主进程按 resources/build/icon.png 找，跟着安装包走
+  - from: build/icon.png
+    to: build/icon.png
+  # 7za.exe：解 7z / tar / gz 等（zip 走 fflate，不需要它）。LGPL，LICENSE.txt 一起带上
+  - from: vendor/7z
+    to: 7z
+    filter:
+      - '**/*'
+# 用户在 N 网点「Mod manager download」时，nxm:// 链接交给本程序打开对应文件页
+protocols:
+  - name: Darktide Forge
+    schemes:
+      - nxm
+win:
+  target:
+    - nsis
+  artifactName: Darktide-Forge-${version}-setup.${ext}
+  # 图标由 build/icon.ico 提供（build/make-icon.ps1 生成，多尺寸内嵌 PNG）。
+  # 注意：下面 signAndEditExecutable: false 会跳过 rcedit，图标与版本资源都不会写进 exe。
+  # 要真正嵌进图标，得用管理员 PowerShell 打包并把那一行删掉（见 README「本机坑」）。
+  icon: build/icon.ico
+  # 本机打包含义：electron-builder 会下载 winCodeSign 并解压出 mac 用的符号链接，
+  # 没管理员权限时解压必失败（Cannot create symbolic link）。不签名时关掉这一步即可正常出包。
+  # 日后要加图标 / 版本资源 / 签名，用管理员 PowerShell 打包，再把这一行删掉。
+  signAndEditExecutable: false
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: Darktide Forge
+  deleteAppDataOnUninstall: false
+# 自动更新的分发通道：GitHub Releases
+# 打包时 electron-builder 会把这段写进 app-update.yml，electron-updater 按它去查 latest.yml
+publish:
+  provider: github
+  owner: zl15935388145
+  repo: darktide-forge
+  releaseType: release
