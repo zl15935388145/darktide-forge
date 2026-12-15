@@ -6,7 +6,25 @@ A free, open-source mod manager for **Warhammer 40,000: Darktide**, built as a d
 
 > **Unofficial tool.** Darktide Forge is a community project, not affiliated with, endorsed by, or supported by Fatshark, Games Workshop, or Nexus Mods. *Warhammer 40,000: Darktide* and all related names and marks belong to their respective owners. Mod names, descriptions and cover art shown in the app belong to the mods' own authors and are displayed only inside your own machine.
 
-Screenshots live on the [Nexus Mods page](https://www.nexusmods.com/warhammer40kdarktide/mods/1790). This repository intentionally contains no UI screenshots, because every screenshot of the app also shows third-party mod covers.
+## Screenshots
+
+*These are shot on a demo profile — twelve made-up mods with placeholder artwork — so nothing in this repository is a third-party mod asset. The UI itself is fully translated to English; the screenshots show the Chinese build because that is the author's daily one.*
+
+**Installed mods.** Everything in `mods/` in one grid: per-row state flags, current vs. latest version, author, load-order position, size, and a details panel with cover, description and file counts.
+
+![Installed mods](screenshots/01-installed.jpg)
+
+**Load order.** Drag a row to move it, Ctrl/Shift to move a block, or use the row's `⋯` menu to send one mod straight to the top or bottom. Mods that sit on disk but not in the order file are listed on the right with a one-click "add to order".
+
+![Load order](screenshots/02-load-order.jpg)
+
+**Diagnostics.** 40+ checks on the game folder, loader, framework, order file and disk. Every item says what is wrong, why it matters, and — where it can be fixed automatically — carries a button that does it.
+
+![Diagnostics](screenshots/03-diagnostics.jpg)
+
+**Translation centre.** An English→Chinese model runs on your own CPU: no key, no quota, nothing leaves the machine. Youdao Cloud is available as a second engine if you prefer it. Translated text is cached on disk so the same paragraph is never translated twice.
+
+![Translation centre](screenshots/04-translation.jpg)
 
 ## What it does
 
@@ -78,7 +96,7 @@ scripts/      afterPack.cjs — Electron fuses, run automatically after packagin
 vendor/7z/    7za.exe + license (LGPL), shipped as an extra resource
 ```
 
-Release assets (Nexus BBCode, promo images), the development log and the UI screenshot history are kept in a local work area and are **not** part of this repository — see `.gitignore` for the exact list and the reasons.
+Release assets (Nexus BBCode, promo images) and the development log are kept in a local work area and are **not** part of this repository — see `.gitignore` for the exact list and the reasons. The four images under `screenshots/` are shot on a demo profile made for this repository; the older screenshot set, which showed third-party mod covers, is not published.
 
 ## Third-party components and data sources
 
