@@ -2,7 +2,7 @@
 
 《战锤 40K：暗潮》桌面模组管理器
 
-v0.2.0 · Windows 10/11 x64 · 中文界面 / English UI
+v0.3.0 · Windows 10/11 x64 · 中文界面 / English UI
 
 > **非官方工具。** 本项目是个人开发的社区工具，与 Fatshark、Games Workshop、Nexus Mods 没有任何隶属、授权或背书关系。《战锤 40K：暗潮》及相关名称、标识归各自权利人所有；程序里显示的模组名称、简介与封面属于各模组作者，仅在本机展示，不随本程序分发。
 
@@ -88,7 +88,7 @@ Darktide Forge 是一个独立的 Windows 程序，管的是你已经放进 `mod
 
 ## 安装
 
-1. 下载并运行 `Darktide-Forge-0.2.0-setup.exe`。这个版本没有代码签名，SmartScreen 会提示一次，点「更多信息 → 仍要运行」。
+1. 下载并运行 `Darktide-Forge-0.3.0-setup.exe`。这个版本没有代码签名，SmartScreen 会提示一次，点「更多信息 → 仍要运行」。
 2. 首次启动选择暗潮游戏目录（含 `mods\` 的那层），或者让它自己找 Steam 安装位置。
 3. 点「重新扫描」，模组就出来了；开开关、拖顺序，然后「启动游戏」。
 
@@ -108,7 +108,7 @@ npm test
 npm run dist
 ```
 
-产物在 `release\`：`Darktide-Forge-0.2.0-setup.exe`。
+产物在 `release\`：`Darktide-Forge-0.3.0-setup.exe`。
 
 打包时 `scripts/afterPack.cjs` 会给 exe 翻一遍 Electron fuses：打开 asar 完整性校验和「只从 app.asar 加载」，关掉 `ELECTRON_RUN_AS_NODE`、`NODE_OPTIONS`、`--inspect` 三个调试入口，Cookie 落盘加密。效果是：把 `resources\app.asar` 解开改完再塞回去，程序直接启动失败（`Integrity check failed for asar archive`）。这是防篡改，不是防解包——JS 解出来照样能读。从没翻过 fuses 的旧版本升级上来，N 网账号会掉一次登录（旧 Cookie 是明文存的，加密后读不到）。
 

@@ -72,7 +72,7 @@ npm run build         # electron-vite build -> out/
 npm run dist          # NSIS installer -> release/
 ```
 
-`npm run dev` starts the app with HMR. The installer is produced by `electron-builder` (`electron-builder.yml`, `win.target: nsis`, x64, unsigned). Output: `release/Darktide-Forge-0.2.0-setup.exe`.
+`npm run dev` starts the app with HMR. The installer is produced by `electron-builder` (`electron-builder.yml`, `win.target: nsis`, x64, unsigned). Output: `release/Darktide-Forge-0.3.0-setup.exe`.
 
 Notes:
 
