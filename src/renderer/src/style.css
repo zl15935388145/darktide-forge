@@ -5001,6 +5001,28 @@ input[type='checkbox'] {
   background: var(--brass);
 }
 
+/* 引导里的示例行：只在列表空着的时候顶上，让「每一行能做什么」「拖动换顺序」有实物可指。
+   整行不接收指针事件 —— 里面全是禁用控件，但别让人误以为能点。 */
+.trow.tour-demo,
+.orow.tour-demo {
+  pointer-events: none;
+  border-left: 2px solid var(--brass);
+  background: linear-gradient(90deg, rgba(214, 178, 96, 0.09), rgba(214, 178, 96, 0.02) 60%, transparent);
+}
+
+.tour-demo-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 5px;
+  border: 1px solid rgba(214, 178, 96, 0.45);
+  border-radius: 4px;
+  color: var(--brass);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 15px;
+  vertical-align: 1px;
+}
+
 /* 没有高亮块时（欢迎页 / 结束页）没有 box-shadow 铺底，这里自己给一层遮罩 */
 .tour.no-hole {
   background: rgba(6, 5, 4, 0.68);

@@ -5246,7 +5246,8 @@ const TOUR_STEPS: TourStep[] = [
   },
   {
     key: 'row',
-    target: '.trow',
+    // 列表视图指一行，卡片视图指一张卡：同一个「每一行能做些什么」的说法两边都成立
+    target: '.trow, .mcard',
     title: 'tour.s.row.title',
     html: 'tour.s.row.html',
   },
@@ -5292,6 +5293,26 @@ let tourToken = 0;
 
 const tourStep = computed<TourStep | null>(() => TOUR_STEPS[tourIndex.value] ?? null);
 const tourIsLast = computed(() => tourIndex.value >= TOUR_STEPS.length - 1);
+
+/**
+ * 引导第 4 步（一行能做什么）和第 6 步（拖顺序）讲的是列表里的行，
+ * 可刚装好的用户一个模组都没有，`.trow` / `.orow` 根本不存在，高亮框落空、讲解悬空。
+ * 所以这两步在对应列表为空时铺几行示例：只在引导打开期间渲染，纯展示
+ * （pointer-events: none），不进筛选、不进批量、不参与任何写操作，关掉引导立刻消失。
+ */
+const TOUR_DEMO_ROWS = [
+  { folder: 'dml', name: 'Darktide Mod Loader', version: '26.06.24', latest: null as string | null, author: 'Darktide Modders', bytes: 1_350_000, order: 1 },
+  { folder: 'dmf', name: 'Darktide Mod Framework', version: '26.10.22', latest: '26.11.03', author: 'Darktide Modders', bytes: 28_600_000, order: 2 },
+];
+
+const TOUR_DEMO_ORDER = [
+  { folder: 'dml', name: 'Darktide Mod Loader' },
+  { folder: 'dmf', name: 'Darktide Mod Framework' },
+];
+
+/** 列表里一条真实行都看不到（没装模组，或筛选筛空了）才让示例顶上去 */
+const tourDemoRows = computed(() => tourOpen.value && viewMode.value === 'list' && filtered.value.length === 0);
+const tourDemoOrder = computed(() => tourOpen.value && orderMods.value.length === 0);
 
 /**
  * 量一次目标并写坐标。元素不在、或还是 0 尺寸，就返回 false 让调用方再等。
@@ -7981,7 +8002,34 @@ function onGlobalKey(event: KeyboardEvent): void {
                       <button class="row-more" :title="t('installed.moreTip')" @click="openCtxMenuAt($event, mod)">⋯</button>
                     </div>
                   </div>
-                  <div v-if="filtered.length === 0" class="empty" style="height: 200px">
+                  <!-- 引导演示行：列表空着的时候顶上来，让第 4 步有东西可指；纯展示不可操作 -->
+                  <template v-if="tourDemoRows">
+                    <div v-for="row in TOUR_DEMO_ROWS" :key="`demo-${row.folder}`" class="trow tour-demo" aria-hidden="true">
+                      <div><n-checkbox size="small" :checked="false" disabled /></div>
+                      <div><n-switch size="small" :value="true" disabled /></div>
+                      <div class="modcell">
+                        <div class="thumb">🧩</div>
+                        <div style="min-width: 0">
+                          <div class="modname"><span class="tour-demo-tag">{{ t('tour.demoTag') }}</span>{{ row.name }}</div>
+                          <div class="folder"><span class="folder-path">mods/{{ row.folder }}</span></div>
+                        </div>
+                      </div>
+                      <div class="col-flags"><span class="dim">—</span></div>
+                      <div class="mono col-version">{{ row.version }}</div>
+                      <div class="mono col-latest">
+                        <span v-if="row.latest" class="badge warn upd-chip">{{ row.latest }}</span>
+                        <span v-else class="dim">—</span>
+                      </div>
+                      <div class="dim col-author">{{ row.author }}</div>
+                      <div class="mono">{{ row.order }}</div>
+                      <div class="dim col-size">{{ fmtBytes(row.bytes) }}</div>
+                      <div class="row-actions">
+                        <n-button size="tiny" disabled>{{ t('installed.detail.edit') }}</n-button>
+                        <button class="row-more" disabled>⋯</button>
+                      </div>
+                    </div>
+                  </template>
+                  <div v-if="filtered.length === 0 && !tourDemoRows" class="empty" style="height: 200px">
                     <div class="hint">{{ mods.length === 0 ? t('installed.noMods') : t('installed.noMatch') }}</div>
                   </div>
                 </div>
@@ -8373,7 +8421,27 @@ function onGlobalKey(event: KeyboardEvent): void {
                     <button class="row-more" :title="t('order.moreTip')" @click.stop>⋯</button>
                   </n-dropdown>
                 </div>
-                <div v-if="orderMods.length === 0" class="empty" style="height: 200px">
+                <!-- 引导演示行：顺序为空时顶上来，让第 6 步的拖动说明有行可指 -->
+                <template v-if="tourDemoOrder">
+                  <div v-for="(row, i) in TOUR_DEMO_ORDER" :key="`demo-${row.folder}`" class="orow tour-demo" aria-hidden="true">
+                    <n-checkbox size="small" :checked="false" disabled />
+                    <span class="drag-handle">⠿</span>
+                    <span class="idx">{{ String(i + 1).padStart(2, '0') }}</span>
+                    <div class="thumb"><span>🧩</span></div>
+                    <div class="oname">
+                      <div class="n"><span class="tour-demo-tag">{{ t('tour.demoTag') }}</span>{{ row.name }}</div>
+                      <div class="f">mods/{{ row.folder }}</div>
+                    </div>
+                    <div class="grow"></div>
+                    <div class="omove">
+                      <button disabled>↑</button>
+                      <button disabled>↓</button>
+                    </div>
+                    <n-switch size="small" :value="true" disabled />
+                    <button class="row-more" disabled>⋯</button>
+                  </div>
+                </template>
+                <div v-if="orderMods.length === 0 && !tourDemoOrder" class="empty" style="height: 200px">
                   <div class="hint">{{ t('order.empty') }}</div>
                 </div>
               </div>

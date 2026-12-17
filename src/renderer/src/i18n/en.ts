@@ -384,6 +384,7 @@ export default {
     prev: 'Back',
     next: 'Next',
     start: 'Start using',
+    demoTag: 'Sample',
     s: {
       welcome: {
         title: 'Welcome to Darktide Forge',
@@ -399,7 +400,7 @@ export default {
       },
       row: {
         title: 'Every row works in place',
-        html: 'The checkbox on the left is for multi-select: tick a few and enable, disable, uninstall or categorize them in bulk.<br />The switch in the middle is enable / disable — <b>off just skips loading, files stay put</b>.<br />The "⋯" at the row end has things like open folder and view on Nexus.',
+        html: 'The checkbox on the left is for multi-select: tick a few and enable, disable, uninstall or categorize them in bulk.<br />The switch in the middle is enable / disable — <b>off just skips loading, files stay put</b>.<br />The "⋯" at the row end has things like open folder and view on Nexus.<br /><span class="dim">The two rows below are samples; once you install your own mods they are replaced by the real list.</span>',
       },
       check: {
         title: 'No need to check updates one by one',
@@ -407,7 +408,7 @@ export default {
       },
       order: {
         title: 'Load order: earlier wins',
-        html: 'Drag by the ⠿ handle on the left to reorder; <b>Ctrl / Shift multi-select</b> then drag one row to move the whole group.<br />When two mods touch the same thing, the one loaded first wins — come here first when they conflict.',
+        html: 'Drag by the ⠿ handle on the left to reorder; <b>Ctrl / Shift multi-select</b> then drag one row to move the whole group.<br />When two mods touch the same thing, the one loaded first wins — come here first when they conflict.<br /><span class="dim">These two rows are samples too; your own order shows up once mods are installed.</span>',
       },
       rail: {
         title: 'The pages on the left',
