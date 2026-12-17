@@ -443,6 +443,11 @@ export default {
     yes: 'Yes',
     no: 'No',
   },
+  // 组件层自用的短词，不落在任何业务区域里
+  ui: {
+    on: 'ON',
+    off: 'OFF',
+  },
   browse: {
     title: 'Discover',
     desc: 'Nexus Mods · Warhammer 40,000: Darktide',

@@ -446,6 +446,11 @@ export default {
     yes: '是',
     no: '否',
   },
+  // 组件层自用的短词，不落在任何业务区域里
+  ui: {
+    on: '开',
+    off: '关',
+  },
   browse: {
     title: '发现',
     desc: 'Nexus Mods · 战锤 40K 暗潮',
