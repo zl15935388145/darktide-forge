@@ -118,22 +118,23 @@ type ForgePalette = {
   dangerText: string;
 };
 
+/* 默认暗色：与 style.css 的 :root 一一对应（帝国军事终端色板） */
 const DARK_PALETTE: ForgePalette = {
-  bg: '#0d0f12',
-  panel: '#15181d',
-  panel2: '#1b1f25',
-  elev: '#22272e',
-  line: '#2a3038',
-  lineSoft: '#22272e',
-  text: '#e8e5dd',
-  text2: '#a6abb3',
-  text3: '#6f757e',
-  brass: '#c9a24d',
-  brass2: '#e0c27a',
-  onBrass: '#1a1408',
-  ok: '#4f9070',
-  warn: '#c9963f',
-  danger: '#c4514a',
+  bg: '#141516',
+  panel: '#1c1e20',
+  panel2: '#242729',
+  elev: '#2d3133',
+  line: '#353a3d',
+  lineSoft: '#2a2e30',
+  text: '#e5e1d8',
+  text2: '#a7a69f',
+  text3: '#737875',
+  brass: '#d6a34a',
+  brass2: '#e6bd75',
+  onBrass: '#171717',
+  ok: '#6eaa78',
+  warn: '#d6a34a',
+  danger: '#b94b43',
   dangerText: '#e0938d',
 };
 
@@ -254,20 +255,47 @@ function rgbaOf(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+/**
+ * 按比例把颜色推向黑 / 白。
+ * Naive 只收真实色值（不认 var()），而 hover / pressed 两档要跟每套调色板走，
+ * 所以这里统一算一遍：六套主题不用各自维护三份铜色。
+ */
+function shadeOf(hex: string, amount: number): string {
+  const h = hex.replace('#', '');
+  const mix = (c: string): number => Math.round(parseInt(c, 16) * (1 - amount));
+  return `#${[mix(h.slice(0, 2)), mix(h.slice(2, 4)), mix(h.slice(4, 6))]
+    .map((n) => n.toString(16).padStart(2, '0'))
+    .join('')}`;
+}
+
+function lightenOf(hex: string, amount: number): string {
+  const h = hex.replace('#', '');
+  const mix = (c: string): number => {
+    const v = parseInt(c, 16);
+    return Math.round(v + (255 - v) * amount);
+  };
+  return `#${[mix(h.slice(0, 2)), mix(h.slice(2, 4)), mix(h.slice(4, 6))]
+    .map((n) => n.toString(16).padStart(2, '0'))
+    .join('')}`;
+}
+
 function buildThemeOverrides(p: ForgePalette): GlobalThemeOverrides {
+  // 主色三档：默认、悬停提亮一档、按下压暗一档，六套主题自动推导
+  const brassHover = lightenOf(p.brass, 0.12);
+  const brassPressed = shadeOf(p.brass, 0.16);
   return {
     common: {
       primaryColor: p.brass,
-      primaryColorHover: p.brass2,
-      primaryColorPressed: p.brass,
-      primaryColorSuppl: p.brass2,
-      infoColor: p.brass,
+      primaryColorHover: brassHover,
+      primaryColorPressed: brassPressed,
+      primaryColorSuppl: brassHover,
+      infoColor: '#7196b5',
       successColor: p.ok,
       warningColor: p.warn,
       errorColor: p.danger,
       bodyColor: p.bg,
       cardColor: p.panel,
-      modalColor: p.panel,
+      modalColor: p.elev,
       popoverColor: p.elev,
       tableColor: p.panel,
       inputColor: p.panel2,
@@ -281,33 +309,39 @@ function buildThemeOverrides(p: ForgePalette): GlobalThemeOverrides {
       textColor3: p.text3,
       textColorDisabled: p.text3,
       placeholderColor: p.text3,
-      borderRadius: '7px',
+      // 面板 5~7px、按钮 4~6px：全局取 6px，按钮再单独收到 5px
+      borderRadius: '6px',
       fontSize: '13px',
     },
     Button: {
+      /* 三档尺寸（UX 规范）：XS 26 表格内 / SM 30 工具栏 / MD 34 常规
+       * 规范写 MD 38，但本项目工具栏和行内按钮密集，34 是既能撑起层级、
+       * 又不会把 46px 的工具栏和 56px 的列表行顶掉的高度 */
       heightTiny: '26px',
-      heightSmall: '28px',
-      heightMedium: '30px',
+      heightSmall: '30px',
+      heightMedium: '34px',
       paddingTiny: '0 10px',
       paddingSmall: '0 12px',
-      paddingMedium: '0 13px',
+      paddingMedium: '0 14px',
       fontSizeTiny: '12px',
       fontSizeSmall: '12.5px',
       fontSizeMedium: '13px',
-      borderRadiusTiny: '7px',
-      borderRadiusSmall: '7px',
-      borderRadiusMedium: '7px',
+      borderRadiusTiny: '5px',
+      borderRadiusSmall: '5px',
+      borderRadiusMedium: '5px',
+      fontWeight: '500',
+      /* 次要按钮：深灰底 + 明确描边，不跟主按钮抢焦点 */
       color: p.panel2,
       colorHover: p.elev,
-      colorPressed: p.elev,
+      colorPressed: p.line,
       colorFocus: p.elev,
       textColor: p.text,
       textColorHover: p.text,
       textColorPressed: p.text,
       textColorFocus: p.text,
       border: `1px solid ${p.line}`,
-      borderHover: `1px solid ${p.brass}`,
-      borderPressed: `1px solid ${p.brass}`,
+      borderHover: `1px solid ${p.text3}`,
+      borderPressed: `1px solid ${p.text3}`,
       borderFocus: `1px solid ${p.brass}`,
       textColorDisabled: p.text3,
       colorDisabled: p.panel2,
@@ -343,7 +377,7 @@ function buildThemeOverrides(p: ForgePalette): GlobalThemeOverrides {
       caretColor: p.brass,
       heightMedium: '30px',
       heightSmall: '26px',
-      borderRadius: '7px',
+      borderRadius: '5px',
       fontSizeMedium: '13px',
       fontSizeSmall: '12px',
     },
@@ -361,7 +395,7 @@ function buildThemeOverrides(p: ForgePalette): GlobalThemeOverrides {
           arrowColor: p.text3,
           heightMedium: '26px',
           heightSmall: '26px',
-          borderRadius: '7px',
+          borderRadius: '5px',
           fontSizeMedium: '12px',
           fontSizeSmall: '12px',
         },
@@ -370,6 +404,7 @@ function buildThemeOverrides(p: ForgePalette): GlobalThemeOverrides {
           optionTextColor: p.text2,
           optionTextColorActive: p.brass,
           optionColorPending: p.panel2,
+          borderRadius: '6px',
         },
       },
     },
@@ -382,11 +417,15 @@ function buildThemeOverrides(p: ForgePalette): GlobalThemeOverrides {
       textColor: p.text,
       sizeMedium: '15px',
       sizeSmall: '14px',
+      borderRadius: '3px',
     },
     Switch: {
+      /* 滑块用近白：开关的「开/关」不能只靠轨道颜色，滑块位置 + 明暗对比才算清楚。
+         不用纯白，暗色下纯白圆点太跳，会跟主按钮抢注意力。 */
       railColor: p.line,
       railColorActive: p.brass,
-      buttonColor: p.panel2,
+      buttonColor: '#d8d3c7',
+      buttonBoxShadow: `0 1px 2px rgba(0, 0, 0, ${p.bg === '#f2f0eb' ? 0.18 : 0.45})`,
     },
     // 配额条：轨道要明确一个底色，默认的浅灰在暗色主题下几乎看不见
     Progress: {
@@ -403,7 +442,40 @@ function buildThemeOverrides(p: ForgePalette): GlobalThemeOverrides {
       optionTextColorHover: p.text,
       optionTextColorActive: p.brass,
       dividerColor: p.lineSoft,
+      borderRadius: '6px',
       fontSizeMedium: '12.5px',
+    },
+    /* 弹窗：浮层比内容面板亮一档，标题与内容之间靠分隔线切开（style.css 里补） */
+    Dialog: {
+      color: p.elev,
+      titleTextColor: p.text,
+      textColor: p.text2,
+      borderRadius: '7px',
+      padding: '18px 20px',
+      iconSize: '22px',
+    },
+    /* 浮层提示：小一号圆角，背景与弹窗同层 */
+    Popover: {
+      color: p.elev,
+      textColor: p.text2,
+      borderRadius: '6px',
+      padding: '8px 11px',
+      fontSize: '12.5px',
+    },
+    Tooltip: {
+      color: p.elev,
+      textColor: p.text,
+      borderRadius: '5px',
+      padding: '6px 9px',
+      fontSize: '12px',
+    },
+    Tag: {
+      color: p.panel2,
+      textColor: p.text2,
+      border: `1px solid ${p.line}`,
+      borderRadius: '4px',
+      heightSmall: '20px',
+      fontSizeSmall: '11px',
     },
   };
 }
@@ -986,7 +1058,8 @@ function hideCover(id: number) {
 interface ToastItem {
   id: number;
   text: string;
-  type: 'ok' | 'warn' | 'err';
+  /* ok 成功 / warn 需要留意 / err 失败 / info 中性说明（四个色调各自有图标） */
+  type: 'ok' | 'warn' | 'err' | 'info';
 }
 const toasts = ref<ToastItem[]>([]);
 let toastSeq = 0;
@@ -995,7 +1068,7 @@ function dropToast(id: number): void {
   toasts.value = toasts.value.filter((t) => t.id !== id);
 }
 
-function notify(text: string, type: 'ok' | 'warn' | 'err' = 'ok', ms?: number): void {
+function notify(text: string, type: 'ok' | 'warn' | 'err' | 'info' = 'ok', ms?: number): void {
   const id = ++toastSeq;
   // 提示语在调用点写的还是中文（一百多处，逐句改 key 得不偿失），
   // 英文环境在这里按词典整句翻一次；查不到就保持原样。
@@ -9076,6 +9149,8 @@ function onGlobalKey(event: KeyboardEvent): void {
         <!-- 右下角通知栈：不挡详情面板的操作区（操作已收进「⋯」下拉与右键），也不互相顶掉 -->
         <div class="toasts" :class="[{ 'avoid-detail': view === 'installed' && selectedMod }, 'pos-' + currentToastPos]">
           <div v-for="tt in toasts" :key="tt.id" class="toast" :class="tt.type">
+            <!-- 状态图标由 CSS 按类型画（勾 / 叹号 / 叉 / i），跟提示色一起表达成功或失败 -->
+            <span class="toast-ic" aria-hidden="true"></span>
             <span class="toast-text">{{ tt.text }}</span>
             <button class="toast-x" :title="t('modals.closeToast')" @click="dropToast(tt.id)">×</button>
           </div>

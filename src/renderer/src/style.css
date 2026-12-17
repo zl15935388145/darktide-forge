@@ -1,22 +1,43 @@
 /* 主题变量：暗色为默认，亮色只改变量不改组件，避免出现「半亮半暗」 */
 :root {
-  --bg: #0d0f12;
-  --panel: #15181d;
-  --panel-2: #1b1f25;
-  --elev: #22272e;
-  --line: #2a3038;
-  --line-soft: #22272e;
-  --text: #e8e5dd;
-  --text-2: #a6abb3;
-  --text-3: #6f757e;
-  --brass: #c9a24d;
-  --brass-2: #e0c27a;
-  --ok: #4f9070;
-  --warn: #c9963f;
-  --danger: #c4514a;
+  /*
+   * 默认暗色 = 帝国军事终端色板（UX 规范 2026-12）。
+   * 命名分三层：
+   *   1) 结构色 bg / panel / panel-2 / elev —— 越往上越亮，弹窗最亮；
+   *   2) 品牌色 brass 系列 —— 主操作、强调、选中；
+   *   3) 状态色 ok / warn / danger / info；文字 text / text-2 / text-3。
+   * 其余五套主题只覆盖同一组变量，组件层一律不写死色值。
+   */
+  --bg: #141516;
+  --panel: #1c1e20;
+  --panel-2: #242729;
+  --elev: #2d3133;
+  /* 选中/按下时最亮的一档面板：目前只有少数交互态用得到 */
+  --surface-active: #353a3d;
+  --line: #353a3d;
+  --line-soft: #2a2e30;
+  --text: #e5e1d8;
+  /* 老样式里有一批 --text-1 写法（早期想分三级文字留下的），统一指向主文字色，
+     免得 var() 解析不到、退回继承色导致深浅不一 */
+  --text-1: var(--text);
+  --text-2: #a7a69f;
+  --text-3: #737875;
+  /* 禁用态文字：比辅助文字更暗，但不能低到看不清 */
+  --text-disabled: #565a59;
+  --brass: #d6a34a;
+  --brass-2: #e6bd75;
+  /* 悬停/按下两档单独给：主按钮的三种状态都要能和底色拉开 */
+  --brass-hover: #e8b85f;
+  --brass-pressed: #b98632;
+  /* 柔和强调：选中背景、进度条轨道这类大面积淡色 */
+  --brass-muted: #755b32;
+  --ok: #6eaa78;
+  --warn: #d6a34a;
+  --danger: #b94b43;
+  --info: #7196b5;
   /* 危险按钮的文字色单独一个变量：暗色用浅粉保证在深底上够亮，亮色直接用品红字 */
   --danger-text: #e0938d;
-  --radius: 10px;
+  --radius: 7px;
   /* 纵向滚动条宽度：::-webkit-scrollbar 里写死的 12px 也用它，
      列表表头要按这个宽度补内边距，列才和下面的行对齐 */
   --scroll-w: 12px;
@@ -27,16 +48,22 @@
   --panel: #ffffff;
   --panel-2: #faf9f6;
   --elev: #ffffff;
+  --surface-active: #eae6dd;
   --line: #e2ded5;
   --line-soft: #ece8e0;
   --text: #1d1f23;
   --text-2: #5c6068;
   --text-3: #8d9199;
+  --text-disabled: #b3b0a6;
   --brass: #9a7626;
   --brass-2: #7d5f1c;
+  --brass-hover: #8a6a1f;
+  --brass-pressed: #6d5316;
+  --brass-muted: #d8c79f;
   --ok: #2f7a58;
   --warn: #9a6f1d;
   --danger: #a83f38;
+  --info: #3f6f95;
   --danger-text: #a83f38;
 }
 
@@ -46,16 +73,22 @@
   --panel: #0e1620;
   --panel-2: #131d29;
   --elev: #18242f;
+  --surface-active: #22303d;
   --line: #1e2c3a;
   --line-soft: #16222e;
   --text: #dbe6f0;
   --text-2: #93a5b8;
   --text-3: #5f7286;
+  --text-disabled: #45566a;
   --brass: #4f9ec4;
   --brass-2: #7cc2e0;
+  --brass-hover: #6fb6da;
+  --brass-pressed: #3c7d9c;
+  --brass-muted: #2d5a70;
   --ok: #3f9c7a;
   --warn: #c9963f;
   --danger: #c4514a;
+  --info: #5b9ec9;
   --danger-text: #e0938d;
 }
 
@@ -65,16 +98,22 @@
   --panel: #111815;
   --panel-2: #161f1a;
   --elev: #1c2721;
+  --surface-active: #26332c;
   --line: #24312b;
   --line-soft: #1a241f;
   --text: #e2e8e0;
   --text-2: #9baaa0;
   --text-3: #68786f;
+  --text-disabled: #4a5850;
   --brass: #9ab55e;
   --brass-2: #b8d17e;
+  --brass-hover: #acc879;
+  --brass-pressed: #7a9448;
+  --brass-muted: #4a5c33;
   --ok: #4f9070;
   --warn: #c9a94f;
   --danger: #c4544a;
+  --info: #6a9bb5;
   --danger-text: #e0938d;
 }
 
@@ -84,16 +123,22 @@
   --panel: #16101f;
   --panel-2: #1c1526;
   --elev: #241b30;
+  --surface-active: #322641;
   --line: #2e2439;
   --line-soft: #241c2e;
   --text: #e8e2f0;
   --text-2: #a89db8;
   --text-3: #75688a;
+  --text-disabled: #524663;
   --brass: #a07fd0;
   --brass-2: #c0a2e6;
+  --brass-hover: #b89ae0;
+  --brass-pressed: #7f62ad;
+  --brass-muted: #533f72;
   --ok: #4f9c80;
   --warn: #c9963f;
   --danger: #c4514a;
+  --info: #8195c9;
   --danger-text: #e0938d;
 }
 
@@ -103,16 +148,22 @@
   --panel: #1a1712;
   --panel-2: #211d17;
   --elev: #2a251d;
+  --surface-active: #3a332a;
   --line: #332d24;
   --line-soft: #29241c;
   --text: #ece5d8;
   --text-2: #b0a692;
   --text-3: #7a7263;
+  --text-disabled: #5c5548;
   --brass: #d3a95a;
   --brass-2: #e8c684;
+  --brass-hover: #e3bc72;
+  --brass-pressed: #a8813f;
+  --brass-muted: #6b5734;
   --ok: #6d9a72;
   --warn: #d0a24f;
   --danger: #c0604f;
+  --info: #7d97ad;
   --danger-text: #e89a8c;
 }
 
@@ -155,7 +206,7 @@ button {
 input[type='text'],
 input[type='password'] {
   height: 30px;
-  border-radius: 7px;
+  border-radius: 5px;
   border: 1px solid var(--line);
   background: var(--panel-2);
   color: var(--text);
@@ -171,7 +222,7 @@ input[type='password']:focus {
 
 /* 多行输入只有手填简介在用；不写这段就会掉回浏览器默认的白底黑字，暗色主题下很刺眼 */
 textarea {
-  border-radius: 7px;
+  border-radius: 5px;
   border: 1px solid var(--line);
   background: var(--panel-2);
   color: var(--text);
@@ -192,6 +243,50 @@ input[type='checkbox'] {
   accent-color: var(--brass);
   width: 13px;
   height: 13px;
+}
+
+/* ---------------- 全局交互状态 ----------------
+ * UX 规范要求每个可点元素都有 Hover / Pressed / Focus / Disabled 四态。
+ * Hover 各组件自己已写；这里统一补两件容易漏的：
+ *   1) 键盘焦点环：鼠标点击不显示，Tab 导航时一定看得见；
+ *   2) 按下反馈：只做 1px 位移，120~180ms，不做缩放或弹跳。
+ */
+:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+/* Naive 组件自己有 focus 样式，这里只补「被 Tab 到时」的环，避免双框 */
+.n-button:focus-visible,
+.n-input:focus-within,
+.rail-item:focus-visible,
+.chip:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--brass) 70%, transparent);
+  outline-offset: 1px;
+}
+
+.n-button {
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease,
+    transform 0.1s ease;
+}
+
+.n-button:not(.n-button--disabled):active {
+  transform: translateY(1px);
+}
+
+/* 禁用态统一压暗：不允许只靠 Naive 默认的透明度，暗色下会糊成一片 */
+.n-button.n-button--disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* 链接类按钮（没有背景的纯文字按钮）悬停给一条下划线，提示可点 */
+.link-like:hover {
+  text-decoration: underline;
 }
 
 .app {
@@ -315,7 +410,7 @@ input[type='checkbox'] {
 }
 
 .task-text {
-  color: var(--text-1);
+  color: var(--text);
   white-space: nowrap;
 }
 
@@ -428,8 +523,10 @@ input[type='checkbox'] {
 }
 
 .page-title {
-  font-size: 16px;
+  /* 规范：页面标题 18~22 Semibold。原来 16 和模块标题一样大，层级分不出来 */
+  font-size: 18px;
   font-weight: 600;
+  letter-spacing: 0.2px;
   /* 设置页右侧多了搜索框：标题不允许被压成竖排 */
   flex: 0 0 auto;
   white-space: nowrap;
@@ -544,6 +641,20 @@ input[type='checkbox'] {
   padding: 0 22px;
   background: var(--panel-2);
   border-bottom: 1px solid var(--line-soft);
+}
+
+/* 工具栏一律走 SM 30px：这里既有 size="tiny" 的小按钮，也有不写 size 的默认按钮，
+   不统一的话同一行里会同时出现 26 / 30 / 34 三种高度，边缘参差。
+   Naive 的高度是 --n-height 变量，覆盖变量比覆盖 height 更干净。 */
+.toolbar .n-button {
+  --n-height: 30px;
+  font-size: 12.5px;
+}
+
+/* 工具栏里的输入框 / 下拉也压到同一高度，搜索框和按钮才在同一水平线上 */
+.toolbar .n-input,
+.toolbar .n-base-selection {
+  --n-height: 30px;
 }
 
 .count {
@@ -792,11 +903,13 @@ input[type='checkbox'] {
   background: var(--panel-2);
 }
 
-/* 凹槽里的两个 n-button 压到 22px；选中态由 :type="primary" 交给 Naive，这里不再手写颜色 */
+/* 凹槽里的两个 n-button 压到 26px（XS）：和工具栏其他 30px 按钮同排时，
+   分段控件略矮一档反而更像「开关组」，但不能矮到 22px —— 那看着像坏了。
+   选中态由 :type="primary" 交给 Naive，这里不再手写颜色 */
 .view-toggle .n-button {
-  height: 22px;
+  height: 26px;
   padding: 0 8px;
-  min-width: 26px;
+  min-width: 28px;
 }
 
 /* 已安装页的筛选条：状态 chips + 作者、排序下拉。整条只增不改，工具栏保持原样 */
@@ -1121,14 +1234,17 @@ input[type='checkbox'] {
   transition: left 0.15s ease;
 }
 
+/* 开关：按 UX 规范，开启态一律琥珀金（而不是绿色）。
+   绿色留给「已启用」这种状态标识（.dot.ok / 状态列文字），
+   两者分工：开关表达「我要开」，颜色表达「现在是什么状态」。 */
 .switch.on {
-  background: rgba(79, 144, 112, 0.28);
-  border-color: rgba(79, 144, 112, 0.55);
+  background: color-mix(in srgb, var(--brass) 30%, transparent);
+  border-color: color-mix(in srgb, var(--brass) 58%, transparent);
 }
 
 .switch.on::after {
   left: 16px;
-  background: #8fc9a8;
+  background: var(--brass-2);
 }
 
 .switch:disabled {
@@ -2349,29 +2465,36 @@ input[type='checkbox'] {
   gap: 4px;
   font-size: 11px;
   padding: 2px 7px;
-  border-radius: 5px;
+  border-radius: 4px;
   border: 1px solid var(--line);
   color: var(--text-3);
   background: var(--panel-2);
   white-space: nowrap;
 }
 
+/* 状态标签统一从语义变量算，不再写死旧色板的 rgba —— 换主题时会一起变 */
 .badge.ok {
-  color: #8fc9a8;
-  border-color: rgba(79, 144, 112, 0.4);
-  background: rgba(79, 144, 112, 0.12);
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 42%, transparent);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
 }
 
 .badge.warn {
-  color: #e0bc72;
-  border-color: rgba(201, 150, 63, 0.42);
-  background: rgba(201, 150, 63, 0.12);
+  color: var(--brass-2);
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
 }
 
 .badge.err {
-  color: #e0938d;
-  border-color: rgba(196, 81, 74, 0.45);
-  background: rgba(196, 81, 74, 0.12);
+  color: var(--danger-text);
+  border-color: color-mix(in srgb, var(--danger) 48%, transparent);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.badge.info {
+  color: var(--info);
+  border-color: color-mix(in srgb, var(--info) 45%, transparent);
+  background: color-mix(in srgb, var(--info) 12%, transparent);
 }
 
 /* 顺序页 */
@@ -2766,6 +2889,62 @@ input[type='checkbox'] {
   word-break: break-word;
 }
 
+/* 状态图标：一个 16px 圆底 + 手写的符号，不引图标字体。
+   四种状态各自有形状（勾 / 叹号 / 叉 / i），不只靠颜色区分。 */
+.toast-ic {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  color: #14171a;
+  background: var(--text-3);
+}
+
+/* 勾：两根斜线画一个对号，省掉字符 */
+.toast.ok .toast-ic {
+  background: var(--ok);
+}
+.toast.ok .toast-ic::before {
+  content: '';
+  width: 7px;
+  height: 4px;
+  border-left: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg) translate(0.5px, -1px);
+}
+
+.toast.warn .toast-ic {
+  background: var(--warn);
+}
+.toast.warn .toast-ic::before {
+  content: '!';
+}
+
+.toast.err .toast-ic {
+  background: var(--danger);
+}
+.toast.err .toast-ic::before {
+  content: '×';
+  font-size: 13px;
+}
+
+/* info 类型：现有 notify 默认就是 info，蓝色底 + i */
+.toast.info .toast-ic {
+  background: var(--info);
+}
+.toast.info .toast-ic::before {
+  content: 'i';
+  font-family: Georgia, serif;
+  font-style: italic;
+  font-size: 12px;
+}
+
 .toast-x {
   flex: 0 0 auto;
   width: 18px;
@@ -2781,22 +2960,26 @@ input[type='checkbox'] {
 
 .toast-x:hover {
   background: var(--panel-2);
-  color: var(--text-1);
+  color: var(--text);
 }
 
 .toast.ok {
-  border-color: rgba(79, 144, 112, 0.5);
+  border-color: color-mix(in srgb, var(--ok) 50%, transparent);
 }
 
 .toast.err {
-  border-color: rgba(196, 81, 74, 0.55);
-  color: #e0938d;
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+  color: var(--danger-text);
 }
 
 /* 提醒（不是错误）：比如「没打补丁，这一局是原版启动」 */
 .toast.warn {
-  border-color: color-mix(in srgb, var(--brass) 55%, transparent);
+  border-color: color-mix(in srgb, var(--warn) 55%, transparent);
   color: var(--brass-2);
+}
+
+.toast.info {
+  border-color: color-mix(in srgb, var(--info) 50%, transparent);
 }
 
 @keyframes toast-in {
@@ -3019,10 +3202,11 @@ input[type='checkbox'] {
   max-height: 78vh;
   display: flex;
   flex-direction: column;
-  background: var(--panel);
+  /* 浮层比内容面板亮一档（Surface Elevated），阴影只做一层很浅的托底 */
+  background: var(--elev);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  border-radius: 7px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.42);
 }
 
 .modal.wide {
@@ -3109,7 +3293,8 @@ input[type='checkbox'] {
 }
 
 .modal-title {
-  font-size: 14.5px;
+  /* 模块标题 15~16px Semibold：比正文明显，又不跟页面标题抢 */
+  font-size: 15px;
   font-weight: 600;
 }
 
@@ -3149,10 +3334,11 @@ input[type='checkbox'] {
   line-height: 1.7;
 }
 
+/* 提示块：四种语义色都从变量算，跟 badge 保持一致 */
 .notice.warn {
-  border: 1px solid rgba(201, 150, 63, 0.35);
-  background: rgba(201, 150, 63, 0.1);
-  color: #e0bc72;
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  color: var(--brass-2);
 }
 
 .filelist {
@@ -3504,8 +3690,8 @@ input[type='checkbox'] {
   font-size: 10.5px;
   padding: 1px 7px;
   border-radius: 4px;
-  background: rgba(79, 144, 112, 0.86);
-  color: #eaf5ee;
+  background: color-mix(in srgb, var(--ok) 86%, transparent);
+  color: #10160f;
 }
 
 .card-dl {
@@ -3554,7 +3740,7 @@ input[type='checkbox'] {
 }
 
 .file-menu-tip.err {
-  color: #e0938d;
+  color: var(--danger-text);
 }
 
 .file-row {
@@ -3643,7 +3829,7 @@ input[type='checkbox'] {
 }
 
 .dl-row.error {
-  border-left-color: #c4514a;
+  border-left-color: var(--danger);
 }
 
 .dl-row.canceled {
@@ -3699,7 +3885,7 @@ input[type='checkbox'] {
 }
 
 .dl-msg.err {
-  color: #e0938d;
+  color: var(--danger-text);
 }
 
 .dl-actions {
@@ -3994,8 +4180,8 @@ input[type='checkbox'] {
   margin: 8px 16px;
   padding: 8px 10px;
   border-radius: var(--radius);
-  border: 1px solid rgba(196, 81, 74, 0.35);
-  background: rgba(196, 81, 74, 0.08);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
   font-size: 12px;
 }
 
