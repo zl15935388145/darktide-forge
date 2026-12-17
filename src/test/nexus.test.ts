@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { describeNxmExpiry, nxmRemainingSeconds, parseNxmUrl } from '../core/nxm.ts';
-import { buildModSearchQuery, classifyHttpError, fileCategoryLabel, nexusGraphql, nexusRequest, nexusUrl, parseFileList, parseModList, parseModSearch, parseUser, sortFileList, totalCountOf } from '../core/nexus.ts';
+import { buildModSearchQuery, classifyHttpError, fileCategoryLabel, nexusGraphql, nexusRequest, nexusSetTracked, nexusUrl, parseFileList, parseMod, parseModList, parseModSearch, parseTrackedList, parseUser, sortFileList, totalCountOf } from '../core/nexus.ts';
 
 test('nxm：正常链接解析出模组、文件、key 与有效期', () => {
   const result = parseNxmUrl('nxm://warhammer40kdarktide/mods/1268/files/51234?key=abc123&expires=1765500000&user_id=99');
@@ -252,4 +252,79 @@ test('403 时把原始响应体带回来，好判定是不是会员专享', asyn
   assert.match(failed.body ?? '', /premium/i);
   // 中文提示里没有 premium 字样，所以必须靠 body 判断
   assert.ok(!/premium/i.test(failed.error));
+});
+
+test('收藏列表：跨游戏的大列表只留游戏域名与编号，缺字段的丢掉', () => {
+  const refs = parseTrackedList([
+    { mod_id: 22, domain_name: 'warhammer40kdarktide' },
+    { mod_id: 1290, domain_name: 'helldivers2' },
+    // 接口给的编号是数字，字符串形式不属于约定形状，直接当脏数据丢掉
+    { mod_id: '7', domain_name: 'warhammer40kdarktide' },
+    { mod_id: 7 },
+    { domain_name: 'skyrimspecialedition' },
+    'garbage',
+    null,
+  ]);
+  assert.deepEqual(refs, [
+    { modId: 22, domain: 'warhammer40kdarktide' },
+    { modId: 1290, domain: 'helldivers2' },
+  ]);
+  assert.deepEqual(parseTrackedList(null), []);
+});
+
+test('收藏详情：v1 单条映射和列表同一套规则，相对图片路径补成绝对地址', () => {
+  const mod = parseMod({ mod_id: 22, name: 'Scoreboard &amp; More', author: 'Wobin', picture_url: '/images/x.jpg', endorsement_count: 3 });
+  assert.ok(mod);
+  assert.equal(mod.id, 22);
+  assert.equal(mod.name, 'Scoreboard & More');
+  assert.equal(mod.pictureUrl, 'https://www.nexusmods.com/images/x.jpg');
+  assert.equal(mod.endorsements, 3);
+  assert.equal(parseMod({ name: '缺编号' }), null);
+  assert.equal(parseMod('nope'), null);
+});
+
+test('加收藏：POST 表单带 mod_id 与游戏域名，201 算成功', async () => {
+  const calls: { url: string; method?: string; headers: Record<string, string>; body?: string }[] = [];
+  const fakeFetch = (async (url: string, init: RequestInit) => {
+    calls.push({
+      url: String(url),
+      method: init.method,
+      headers: init.headers as Record<string, string>,
+      body: init.body as string | undefined,
+    });
+    return new Response('{"message":"User 1 is now Tracking Mod: 22"}', { status: 201 });
+  }) as unknown as typeof fetch;
+
+  const result = await nexusSetTracked('KEY', 22, true, { fetchImpl: fakeFetch });
+  assert.equal(result.ok, true);
+  assert.equal(calls[0].method, 'POST');
+  assert.match(calls[0].url, /\/v1\/user\/tracked_mods\.json$/);
+  assert.match(calls[0].headers['content-type'] ?? '', /x-www-form-urlencoded/);
+  assert.match(calls[0].body ?? '', /mod_id=22/);
+  assert.match(calls[0].body ?? '', /domain_name=warhammer40kdarktide/);
+});
+
+test('取消收藏：DELETE 走 query，不带 body（fetch 的 DELETE 带 body 会抛错）', async () => {
+  const calls: { url: string; method?: string; body?: string }[] = [];
+  const fakeFetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url: String(url), method: init.method, body: init.body as string | undefined });
+    return new Response('{"message":"no longer tracking 22"}', { status: 200 });
+  }) as unknown as typeof fetch;
+
+  const result = await nexusSetTracked('KEY', 22, false, { fetchImpl: fakeFetch });
+  assert.equal(result.ok, true);
+  assert.equal(calls[0].method, 'DELETE');
+  // 文档里的 /tracked_mods/22.json 实测 404，这里钉住能用的那种形状
+  assert.match(calls[0].url, /\/v1\/user\/tracked_mods\.json\?mod_id=22&domain_name=warhammer40kdarktide$/);
+  assert.equal(calls[0].body, undefined);
+});
+
+test('收藏失败：401 翻成中文并带状态码，不当成功', async () => {
+  const fakeFetch = (async () => new Response('{"message":"Unauthorized"}', { status: 401 })) as unknown as typeof fetch;
+  const result = await nexusSetTracked('BAD', 22, true, { fetchImpl: fakeFetch });
+  assert.equal(result.ok, false);
+  const failed = result as { status?: number; error: string };
+  assert.equal(failed.status, 401);
+  assert.ok(failed.error.length > 0);
+  assert.ok(!/Unauthorized/.test(failed.error), '错误提示应该是中文，不直接抛英文原文');
 });

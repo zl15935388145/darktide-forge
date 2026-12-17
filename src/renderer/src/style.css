@@ -3182,6 +3182,18 @@ input[type='checkbox'] {
   padding: 14px 22px 22px;
 }
 
+/* 收藏里有取不到的条目时的一行交代，压在列表上方，不占卡片位置 */
+.tracked-missing {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 190, 80, 0.28);
+  border-radius: 8px;
+  background: rgba(60, 45, 12, 0.35);
+  color: #e3c690;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 /* 分页条：固定在列表区底部，不随卡片滚动 */
 .pager {
   display: flex;
@@ -3245,6 +3257,52 @@ input[type='checkbox'] {
   border-radius: 4px;
   background: rgba(0, 0, 0, 0.55);
   color: #cfd3d8;
+}
+
+/* 收藏星标：放左上角，和右上的编号各占一边，不抢位置 */
+.card-star {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(8, 10, 14, 0.68);
+  color: #b9c2cc;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  z-index: 2;
+  transition: color 0.15s, border-color 0.15s, transform 0.12s;
+}
+
+.card-star:hover {
+  color: var(--brass);
+  border-color: var(--brass);
+  transform: scale(1.06);
+}
+
+.card-star.on {
+  color: #ffcb45;
+  border-color: rgba(255, 203, 69, 0.55);
+  background: rgba(58, 42, 8, 0.82);
+}
+
+.card-star:disabled {
+  opacity: 0.6;
+  cursor: default;
+  transform: none;
+}
+
+/* 工具栏里的分组竖线：「全部 / 我的收藏」和后面的搜索排序之间 */
+.toolbar-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--line, rgba(255, 255, 255, 0.12));
 }
 
 .card-body {

@@ -527,6 +527,23 @@ const browseLoading = ref(false);
 const browseError = ref<string | null>(null);
 const browsePage = computed(() => Math.floor(browseOffset.value / browseCount) + 1);
 const browsePages = computed(() => Math.max(1, Math.ceil(browseTotal.value / browseCount)));
+/** 发现页两种视图：全部（走 N 网搜索分页）/ 我的收藏（一次取回，前端过滤和排序） */
+const browseMode = ref<'all' | 'tracked'>('all');
+/** 已收藏的模组编号：卡片右上角那颗星的状态，也让第二趟只花一次请求 */
+const trackedIds = ref<Set<number>>(new Set());
+/** 收藏请求还在路上时禁用星星，避免连点打出互相打架的两个请求 */
+const trackBusy = ref<number | null>(null);
+/** 收藏里取不到详情的那几条（作者删了或隐藏了），列表顶部要交代一句 */
+const trackedMissing = ref(0);
+const trackedCount = computed(() => trackedIds.value.size);
+
+/** 收藏模式下列表已整个取回，搜索框改成前端过滤，不打扰 N 网接口 */
+const browseShown = computed(() => {
+  if (browseMode.value === 'all') return browseList.value;
+  const kw = browseKeyword.value.trim().toLowerCase();
+  if (!kw) return browseList.value;
+  return browseList.value.filter((mod) => `${mod.name} ${mod.author ?? ''} ${mod.summary ?? ''}`.toLowerCase().includes(kw));
+});
 /** 封面挂了就记下来，别让破损图标一直闪 */
 const brokenCovers = ref<Set<number>>(new Set());
 
@@ -638,6 +655,8 @@ async function saveKey() {
     );
     keyInput.value = '';
     await loadNexusStatus();
+    // 换 key 就是换账号，收藏也得跟着换
+    await loadTrackedIds();
     await loadMods();
   } finally {
     keyBusy.value = false;
@@ -649,6 +668,23 @@ async function loadMods() {
   browseLoading.value = true;
   browseError.value = null;
   try {
+    if (browseMode.value === 'tracked') {
+      // 收藏一次全取（最多几十条），没有分页；名字封面由主进程按编号补齐
+      const result = await window.api.nexusTracked(true);
+      if (!result.ok) {
+        browseError.value = result.message ?? t('installed.errBrowse');
+        browseList.value = [];
+        browseTotal.value = 0;
+        return;
+      }
+      browseList.value = result.mods ?? [];
+      browseTotal.value = browseList.value.length;
+      trackedIds.value = new Set(result.ids ?? browseList.value.map((mod) => mod.id));
+      trackedMissing.value = result.missing?.length ?? 0;
+      browseOffset.value = 0;
+      return;
+    }
+
     const result = await window.api.nexusSearch({
       keyword: browseKeyword.value.trim(),
       sort: browseSort.value,
@@ -675,8 +711,64 @@ async function loadMods() {
   }
 }
 
+/** 只拉收藏编号（1 个请求），用来给卡片上的星星上色 */
+async function loadTrackedIds() {
+  if (!nexus.value.hasKey) {
+    trackedIds.value = new Set();
+    return;
+  }
+  try {
+    const result = await window.api.nexusTracked(false);
+    if (result.ok && result.ids) trackedIds.value = new Set(result.ids);
+  } catch {
+    // 星星状态拿不到不影响浏览，静默算了
+  }
+}
+
+/** 切换「全部 / 我的收藏」 */
+async function setBrowseMode(mode: 'all' | 'tracked') {
+  if (browseMode.value === mode) return;
+  browseMode.value = mode;
+  browseOffset.value = 0;
+  browseKeyword.value = '';
+  await loadMods();
+}
+
+/**
+ * 卡片上点星星：加收藏 / 取消收藏。
+ * 先发请求再改本地状态——失败时界面不能显示成「已收藏」，那是在骗人。
+ */
+async function toggleTracked(mod: NexusMod) {
+  if (trackBusy.value !== null) return;
+  const on = !trackedIds.value.has(mod.id);
+  trackBusy.value = mod.id;
+  try {
+    const result = await window.api.nexusTrack(mod.id, on);
+    if (!result.ok) {
+      notify(result.message ?? t('browse.trackFail'), 'err');
+      return;
+    }
+    const next = new Set(trackedIds.value);
+    if (on) next.add(mod.id);
+    else next.delete(mod.id);
+    trackedIds.value = next;
+    // 收藏视图里取消收藏就当场从列表消失，留着一张卡反而让人以为没生效
+    if (browseMode.value === 'tracked' && !on) {
+      browseList.value = browseList.value.filter((item) => item.id !== mod.id);
+      browseTotal.value = browseList.value.length;
+    }
+    notify(on ? t('browse.trackedOn', { name: zhNameOf(mod.name) }) : t('browse.trackedOff', { name: zhNameOf(mod.name) }), 'ok', 2500);
+  } catch (err) {
+    notify((err as Error).message, 'err');
+  } finally {
+    trackBusy.value = null;
+  }
+}
+
 /** 换关键词必须从头开始，否则会落在不相干的位置 */
 async function searchMods() {
+  // 收藏视图是前端过滤，关键词一变列表就跟着变，不用再打接口
+  if (browseMode.value === 'tracked') return;
   browseOffset.value = 0;
   await loadMods();
 }
@@ -838,6 +930,8 @@ function closeFileMenu() {
 /** 切到发现页：第一次进来才拉列表，之后靠缓存 */
 async function openBrowse() {
   view.value = 'browse';
+  // 卡片上的星星要先知道哪些已收藏，这一趟只要编号，很便宜
+  if (nexus.value.hasKey && trackedIds.value.size === 0) await loadTrackedIds();
   if (nexus.value.hasKey && browseList.value.length === 0 && !browseLoading.value) await loadMods();
 }
 
@@ -6206,35 +6300,54 @@ function onGlobalKey(event: KeyboardEvent): void {
             </div>
 
             <div class="toolbar">
+              <n-button size="tiny" :type="browseMode === 'all' ? 'primary' : 'default'" @click="setBrowseMode('all')">
+                {{ t('browse.modeAll') }}
+              </n-button>
+              <n-button
+                size="tiny"
+                :type="browseMode === 'tracked' ? 'primary' : 'default'"
+                :title="t('browse.modeTrackedTip')"
+                @click="setBrowseMode('tracked')"
+              >
+                ⭐ {{ t('browse.modeTracked') }}<span v-if="trackedCount"> · {{ trackedCount }}</span>
+              </n-button>
+              <span class="toolbar-sep"></span>
               <n-input
                 v-model:value="browseKeyword"
                 size="small"
-                :placeholder="t('browse.searchPlaceholder')"
+                :placeholder="browseMode === 'tracked' ? t('browse.trackedSearchPlaceholder') : t('browse.searchPlaceholder')"
                 style="width: 240px"
                 @keyup.enter="searchMods"
               />
               <n-button size="tiny" :disabled="browseLoading" @click="searchMods">{{ t('browse.search') }}</n-button>
-              <span class="dim">{{ t('browse.sort') }}</span>
-              <n-button size="tiny" :type="browseSort === 'downloads' ? 'primary' : 'default'" @click="setSort('downloads')">{{ t('browse.sortDownloads') }}</n-button>
-              <n-button size="tiny" :type="browseSort === 'endorsements' ? 'primary' : 'default'" @click="setSort('endorsements')">{{ t('browse.sortEndorsements') }}</n-button>
-              <n-button size="tiny" :type="browseSort === 'createdAt' ? 'primary' : 'default'" @click="setSort('createdAt')">{{ t('browse.sortCreated') }}</n-button>
-              <n-button size="tiny" :type="browseSort === 'updatedAt' ? 'primary' : 'default'" @click="setSort('updatedAt')">{{ t('browse.sortUpdated') }}</n-button>
+              <template v-if="browseMode === 'all'">
+                <span class="dim">{{ t('browse.sort') }}</span>
+                <n-button size="tiny" :type="browseSort === 'downloads' ? 'primary' : 'default'" @click="setSort('downloads')">{{ t('browse.sortDownloads') }}</n-button>
+                <n-button size="tiny" :type="browseSort === 'endorsements' ? 'primary' : 'default'" @click="setSort('endorsements')">{{ t('browse.sortEndorsements') }}</n-button>
+                <n-button size="tiny" :type="browseSort === 'createdAt' ? 'primary' : 'default'" @click="setSort('createdAt')">{{ t('browse.sortCreated') }}</n-button>
+                <n-button size="tiny" :type="browseSort === 'updatedAt' ? 'primary' : 'default'" @click="setSort('updatedAt')">{{ t('browse.sortUpdated') }}</n-button>
+              </template>
               <div class="spacer"></div>
               <span class="count">{{ t('browse.total', { n: browseTotal }) }}</span>
             </div>
 
             <div class="browse-body">
+              <!-- 收藏里有几条在站点上已经取不到了（作者删了/隐藏了），说明一句，免得数字对不上像是丢数据 -->
+              <div v-if="browseMode === 'tracked' && trackedMissing > 0" class="tracked-missing">
+                {{ t('browse.trackedMissing', { n: trackedMissing }) }}
+              </div>
               <div v-if="browseLoading" class="empty"><div class="hint">{{ t('browse.loading') }}</div></div>
               <div v-else-if="browseError" class="empty">
                 <h3>{{ t('browse.failTitle') }}</h3>
                 <div class="hint">{{ browseError }}</div>
                 <n-button @click="loadMods">{{ t('browse.retry') }}</n-button>
               </div>
-              <div v-else-if="browseList.length === 0" class="empty">
-                <div class="hint">{{ browseKeyword.trim() ? t('browse.emptyKeyword', { kw: browseKeyword.trim() }) : t('browse.emptyAll') }}</div>
+              <div v-else-if="browseShown.length === 0" class="empty">
+                <div class="hint" v-if="browseMode === 'tracked' && !browseKeyword.trim()">{{ t('browse.trackedEmpty') }}</div>
+                <div class="hint" v-else>{{ browseKeyword.trim() ? t('browse.emptyKeyword', { kw: browseKeyword.trim() }) : t('browse.emptyAll') }}</div>
               </div>
               <div v-else class="cards">
-                <div v-for="mod in browseList" :key="mod.id" class="card" @click="openModPage(mod.id)">
+                <div v-for="mod in browseShown" :key="mod.id" class="card" @click="openModPage(mod.id)">
                   <div class="card-cover">
                     <img
                       v-if="mod.pictureUrl && !brokenCovers.has(mod.id)"
@@ -6246,6 +6359,15 @@ function onGlobalKey(event: KeyboardEvent): void {
                     <div v-else class="card-ph">🧩</div>
                     <span class="card-id mono">#{{ mod.id }}</span>
                     <span v-if="modInstalled(mod)" class="card-installed">{{ t('browse.installed') }}</span>
+                    <button
+                      class="card-star"
+                      :class="{ on: trackedIds.has(mod.id) }"
+                      :title="trackedIds.has(mod.id) ? t('browse.starOnTip') : t('browse.starOffTip')"
+                      :disabled="trackBusy === mod.id"
+                      @click.stop="toggleTracked(mod)"
+                    >
+                      {{ trackedIds.has(mod.id) ? '★' : '☆' }}
+                    </button>
                   </div>
                   <div class="card-body">
                     <div class="card-name" :title="zhNameOf(mod.name) ? t('browse.originalName', { name: mod.name }) : undefined">
@@ -6306,7 +6428,8 @@ function onGlobalKey(event: KeyboardEvent): void {
             </div>
 
             <!-- 分页条：贴底固定，翻页时列表滚动位置不影响它 -->
-            <div v-if="browseTotal > browseCount" class="pager">
+            <!-- 收藏是一次全取，没有分页 -->
+            <div v-if="browseMode === 'all' && browseTotal > browseCount" class="pager">
               <n-button size="tiny" :disabled="browseLoading || browseOffset === 0" @click="goPage(-1)">{{ t('browse.prevPage') }}</n-button>
               <span class="dim">{{ t('browse.page', { cur: browsePage, total: browsePages }) }}</span>
               <n-button size="tiny" :disabled="browseLoading || browseOffset + browseCount >= browseTotal" @click="goPage(1)">

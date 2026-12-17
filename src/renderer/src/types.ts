@@ -681,6 +681,15 @@ export interface ForgeApi {
     offset?: number;
     count?: number;
   }): Promise<{ ok: boolean; message?: string; mods?: NexusMod[]; totalCount?: number }>;
+  /** 我的收藏（N 网 tracked）。withDetails=false 只回编号，省请求 */
+  nexusTracked(withDetails?: boolean): Promise<{
+    ok: boolean;
+    message?: string;
+    ids?: number[];
+    mods?: NexusMod[];
+    missing?: number[];
+  }>;
+  nexusTrack(modId: number, tracked: boolean): Promise<{ ok: boolean; message?: string; tracked?: boolean }>;
   onNxmReceived(handler: (item: PendingNxm) => void): () => void;
 
   /* ---- 诊断与日志 ---- */

@@ -176,6 +176,10 @@ const api = {
   nexusMods: (kind: 'trending' | 'latest', period?: string) => ipcRenderer.invoke('nexus:mods', kind, period),
   /** 某个模组的可下载版本列表（发现页卡片里的下拉） */
   nexusFiles: (modId: number) => ipcRenderer.invoke('nexus:files', modId),
+  /** 我的收藏：withDetails=false 只要编号（发现页卡片上标星用），true 才补名字封面 */
+  nexusTracked: (withDetails?: boolean) => ipcRenderer.invoke('nexus:tracked', withDetails),
+  /** 加 / 取消收藏（N 网 tracked） */
+  nexusTrack: (modId: number, tracked: boolean) => ipcRenderer.invoke('nexus:track', modId, tracked),
   /**
    * 查一遍「装了的是不是旧版」：来源记录或 info.json 里的 N 网链接二选一，结果里带最新版本号。
    * 传 folders 就只查这几个目录（装完 / 升级完立刻核对用），不传是全量。

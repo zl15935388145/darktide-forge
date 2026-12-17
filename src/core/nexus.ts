@@ -184,6 +184,36 @@ export function parseModList(json: unknown): NexusMod[] {
   return result;
 }
 
+/** 收藏（N 网叫 tracked）的一条记录：哪个游戏下的哪个编号 */
+export interface TrackedRef {
+  modId: number;
+  domain: string;
+}
+
+/**
+ * GET /user/tracked_mods.json 返回的是跨游戏的大列表（玩过的每个游戏混在一起），
+ * 只把「游戏域名 + 编号」取出来，筛暗潮交给调用方。
+ */
+export function parseTrackedList(json: unknown): TrackedRef[] {
+  if (!Array.isArray(json)) return [];
+  const out: TrackedRef[] = [];
+  for (const raw of json) {
+    if (!raw || typeof raw !== 'object') continue;
+    const o = raw as Record<string, unknown>;
+    const modId = num(o['mod_id'] ?? o['modId']);
+    const domain = str(o['domain_name'] ?? o['domainName']);
+    if (!modId || !domain) continue;
+    out.push({ modId, domain });
+  }
+  return out;
+}
+
+/** v1 单个 mod 详情；收藏列表只给编号，卡片要的名字封面只能按编号逐个补 */
+export function parseMod(json: unknown): NexusMod | null {
+  if (!json || typeof json !== 'object') return null;
+  return mapMod(json as Record<string, unknown>);
+}
+
 export function parseFileList(json: unknown): NexusFile[] {
   const files = (json as { files?: unknown })?.files;
   if (!Array.isArray(files)) return [];
@@ -477,6 +507,60 @@ export async function nexusQuota(
     const e = err as Error;
     if (e.name === 'AbortError') return { ok: false, message: '请求超时，检查网络或代理' };
     return { ok: false, message: `网络请求失败：${e.message}` };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** 收藏列表：只拿「我这个暗潮账号收藏了哪些编号」 */
+export async function nexusTrackedList(
+  apiKey: string,
+  options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+): Promise<NexusResult<TrackedRef[]>> {
+  const result = await nexusRequest<unknown>('/user/tracked_mods.json', apiKey, options);
+  if (!result.ok) return result;
+  return { ok: true, data: parseTrackedList(result.data) };
+}
+
+/**
+ * 加收藏 / 取消收藏。
+ * N 网这两个接口形状不一样，别被文档带偏：
+ * - 加：POST `/user/tracked_mods.json`，表单 `mod_id` + `domain_name`，返回 201
+ * - 取消：DELETE `/user/tracked_mods.json?mod_id=&domain_name=`，返回 200
+ * 试过 `/user/tracked_mods/{id}.json` 的 DELETE，是 404，别走那条路。
+ */
+export async function nexusSetTracked(
+  apiKey: string,
+  modId: number,
+  tracked: boolean,
+  options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+): Promise<NexusResult<null>> {
+  const doFetch = options.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 15000);
+  const target = tracked
+    ? nexusUrl('/user/tracked_mods.json')
+    : nexusUrl('/user/tracked_mods.json', { mod_id: modId, domain_name: DARKTIDE_GAME });
+
+  try {
+    const response = await doFetch(target, {
+      method: tracked ? 'POST' : 'DELETE',
+      headers: tracked
+        ? { apikey: apiKey, accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' }
+        : { apikey: apiKey, accept: 'application/json' },
+      // fetch 的 DELETE 带 body 会直接抛错，所以只有 POST 才放表单
+      body: tracked ? new URLSearchParams({ mod_id: String(modId), domain_name: DARKTIDE_GAME }).toString() : undefined,
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    if (!response.ok) {
+      return { ok: false, status: response.status, error: classifyHttpError(response.status, text), body: text };
+    }
+    return { ok: true, data: null };
+  } catch (err) {
+    const e = err as Error;
+    if (e.name === 'AbortError') return { ok: false, error: '请求超时，检查网络或代理' };
+    return { ok: false, error: `网络请求失败：${e.message}` };
   } finally {
     clearTimeout(timer);
   }

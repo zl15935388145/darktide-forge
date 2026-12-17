@@ -53,13 +53,17 @@ import {
   nexusGraphql,
   nexusQuota,
   nexusRequest,
+  nexusSetTracked,
+  nexusTrackedList,
   parseFileList,
+  parseMod,
   parseModList,
   parseModSearch,
   parseUser,
   sortFileList,
   totalCountOf,
   type ModSortKey,
+  type NexusMod,
 } from '../core/nexus.ts';
 import { installMany, previewFolder, readArchive, readSourceMeta, uninstallMod } from '../core/install.ts';
 import { detectModLoader, installModLoader } from '../core/modLoader.ts';
@@ -3270,6 +3274,76 @@ function registerIpc(): void {
     const result = await nexusRequest<unknown>(`/games/${DARKTIDE_GAME}/mods/${modId}/files.json`, apiKey);
     if (!result.ok) return { ok: false, message: result.error };
     return { ok: true, files: sortFileList(parseFileList(result.data)) };
+  });
+
+  /**
+   * 收藏（N 网叫 tracked）。列表接口只给编号，卡片要名字/封面/下载量，
+   * 所以按编号补详情：4 个并发，结果按编号缓存 10 分钟——
+   * 来回切「全部 / 我的收藏」不该每次都打几十个请求。
+   */
+  const trackedModCache = new Map<number, { mod: NexusMod; at: number }>();
+
+  async function loadTrackedMods(apiKey: string, ids: number[]): Promise<{ mods: NexusMod[]; missing: number[] }> {
+    const now = Date.now();
+    const mods: NexusMod[] = [];
+    const missing: number[] = [];
+    const queue = [...ids];
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        const id = queue.shift();
+        if (id === undefined) return;
+        const hit = trackedModCache.get(id);
+        if (hit && now - hit.at < 10 * 60 * 1000) {
+          mods.push(hit.mod);
+          continue;
+        }
+        const result = await nexusRequest<unknown>(`/games/${DARKTIDE_GAME}/mods/${id}.json`, apiKey);
+        const mod = result.ok ? parseMod(result.data) : null;
+        // 作者删掉或隐藏的收藏取不到详情，跳过就行，不当错误报
+        if (!mod) {
+          missing.push(id);
+          continue;
+        }
+        trackedModCache.set(id, { mod, at: now });
+        mods.push(mod);
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    mods.sort((a, b) => b.downloads - a.downloads);
+    return { mods, missing };
+  }
+
+  /**
+   * 收藏列表。withDetails=false 只回编号——发现页一进来就得知道每张卡是否已收藏，
+   * 这一趟只花 1 个请求；点开「我的收藏」才需要名字封面。
+   */
+  ipcMain.handle('nexus:tracked', async (_e, withDetails?: boolean) => {
+    const { apiKey } = await loadSettings();
+    if (!apiKey) return { ok: false, message: '先在发现页填 Nexus API Key' };
+
+    const list = await nexusTrackedList(apiKey);
+    if (!list.ok) return { ok: false, message: list.error };
+
+    // 收藏是账号级的，跨所有游戏，只留暗潮的那部分
+    const ids = list.data.filter((ref) => ref.domain === DARKTIDE_GAME).map((ref) => ref.modId);
+    if (withDetails === false) return { ok: true, ids };
+
+    const { mods, missing } = await loadTrackedMods(apiKey, ids);
+    // ids 用完整收藏：拿不到详情的那几条（作者删了/隐藏了）也是真收藏，
+    // 少了它们卡片上的星标会对不上，用户再点一次就成了重复收藏
+    return { ok: true, ids, mods, missing };
+  });
+
+  /** 加 / 取消收藏；成功就把这条缓存删掉，下次进收藏页重新取真实状态 */
+  ipcMain.handle('nexus:track', async (_e, modId: number, tracked: boolean) => {
+    const { apiKey } = await loadSettings();
+    if (!apiKey) return { ok: false, message: '先在发现页填 Nexus API Key' };
+    if (!Number.isInteger(modId) || modId <= 0) return { ok: false, message: '模组编号不对' };
+
+    const result = await nexusSetTracked(apiKey, modId, tracked === true);
+    if (!result.ok) return { ok: false, message: result.error };
+    trackedModCache.delete(modId);
+    return { ok: true, tracked: tracked === true };
   });
 
   ipcMain.handle('nexus:status', async () => {
