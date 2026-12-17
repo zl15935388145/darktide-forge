@@ -5348,6 +5348,20 @@ const tourCardStyle = computed(() => {
   const CARD_H = 220;
   const MARGIN = 16;
   const GAP = 16;
+  /*
+   * 竖长的目标（左侧导航栏就是典型：一列按钮，几百像素高）不能上下挤：
+   * 贴下面放不下、翻到上面又会落在列表表头上，几乎整张卡都压在内容上。
+   * 这种情况横着放到目标右边，垂直方向跟目标顶端对齐 —— 卡片只压住内容区左侧一条，
+   * 被讲的导航栏仍然完整露在旁边。
+   */
+  const tall = r.h > window.innerHeight * 0.5;
+  const roomRight = window.innerWidth - (r.x + r.w) - GAP - MARGIN;
+  if (tall && roomRight >= CARD_W) {
+    // 纵向跟目标中点对齐，避开列表表头和第一行 —— 那里通常是用户正在读的内容
+    const centered = r.y + r.h / 2 - CARD_H / 2;
+    const top = Math.min(Math.max(MARGIN, centered), window.innerHeight - CARD_H - MARGIN);
+    return { left: `${r.x + r.w + GAP}px`, top: `${top}px`, width: `${CARD_W}px` };
+  }
   const maxLeft = Math.max(MARGIN, window.innerWidth - CARD_W - MARGIN);
   const left = Math.min(Math.max(MARGIN, r.x + r.w / 2 - CARD_W / 2), maxLeft);
   const below = r.y + r.h + GAP;

@@ -1140,7 +1140,7 @@ export default {
       toastPosTip: 'Notifications pop up from the {name}',
       toastCurrent: 'Current: {name} · a test toast appears right after you pick',
       tour: 'Quick tour',
-      tourHint: 'Walk through the basics again: game folder, installing mods, on/off switches, checking updates, drag to reorder. Seven steps, skippable any time.',
+      tourHint: 'Walk through the basics again: game folder, installing mods, on/off switches, checking updates, drag to reorder, switching pages on the left. Eight steps, skippable any time.',
       tourBtn: 'Show me again',
       tourNote: 'The tour changes no settings — it just points at key spots in the UI. Once dismissed it will not pop up again automatically.',
       theme: 'Theme',
