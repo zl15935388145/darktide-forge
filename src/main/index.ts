@@ -1118,7 +1118,12 @@ async function autoLinkMissing(folders: string[] | null): Promise<AutoLinkSummar
     ? new Set(folders.map((f) => f.toLowerCase()))
     : null;
 
-  const targets = scan.list.filter((m) => !wanted || wanted.has(m.folder.toLowerCase()));
+  // dmf / base 是框架和游戏自带数据，不是用户装的模组：
+  // 已安装页也不列它们，这里跟着跳过，免得白烧 N 网配额还弹一堆「搜到多条结果」
+  const coreFolders = new Set(['dmf', 'base']);
+  const targets = scan.list.filter(
+    (m) => !coreFolders.has(m.folder.toLowerCase()) && (!wanted || wanted.has(m.folder.toLowerCase())),
+  );
   const summary: AutoLinkSummary = {
     ok: true, message: '', linked: [], ambiguous: [], skipped: 0, failed: 0,
   };

@@ -5056,6 +5056,8 @@ async function setLanguage(lang: LangSetting): Promise<void> {
     notify(t('settings.language.name') + '：' + t('common.save') + ' ✗', 'err');
     return;
   }
+  // 不写回 settings，界面里的当前语言就永远停在旧值上 —— 选中的那个不会亮
+  settings.value = result.settings;
   applyLang(lang);
 }
 
@@ -7527,6 +7529,13 @@ function onGlobalKey(event: KeyboardEvent): void {
               <span v-if="probe && !probe.hasBundlePatch" class="badge err">{{ t('installed.notPatched') }}</span>
               <span v-else-if="probe?.ok" class="badge ok">{{ t('installed.envOk') }}</span>
               <span v-if="pendingUpdateCount > 0" class="badge warn">{{ t('installed.updatableN', { n: pendingUpdateCount }) }}</span>
+              <n-button size="tiny"
+                :loading="autoLinkBusy"
+                :title="t('installed.autoLinkTip')"
+                @click="autoFillLinks"
+              >
+                🔗 {{ autoLinkBusy ? t('installed.autoLinking') : t('installed.autoLink') }}
+              </n-button>
               <n-button size="tiny"
                 data-tour="check"
                 :disabled="updateBusy && !updateSilent"
