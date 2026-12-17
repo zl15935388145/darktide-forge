@@ -3010,6 +3010,21 @@ function registerIpc(): void {
   });
 
   /**
+   * 打开「文件页」：发现页里点某个具体版本的下载按钮时用。
+   * 和上面的介绍页不是一回事——介绍页落地后还得自己找 Files 标签，
+   * 这里直接带 tab=files，有 fileId 再带 file_id，网页会定位到那一行。
+   */
+  ipcMain.handle('nxm:openFilePage', async (_e, modId: number, fileId: number | null) => {
+    if (!Number.isInteger(modId) || modId <= 0) return { ok: false, message: '模组编号不对' };
+    if (fileId !== null && (!Number.isInteger(fileId) || fileId <= 0)) {
+      return { ok: false, message: '文件编号不对' };
+    }
+    const url = modFilePageUrl(modId, fileId ?? null);
+    await shell.openExternal(url);
+    return { ok: true, url };
+  });
+
+  /**
    * 打开 N 网的搜索页。手动关联时用：用户不记得编号，先在站内按名字搜出条目，
    * 再把地址栏里的链接贴回来。关键词走 encodeURIComponent，不接受整条 URL。
    */

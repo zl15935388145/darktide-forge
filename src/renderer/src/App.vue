@@ -886,13 +886,20 @@ async function openFileMenu(mod: NexusMod) {
     menuLoading.value = false;
   }
 }
-/** 没有下载器：把文件页交给系统浏览器，用户下完把压缩包拖进来装 */
+/** 没有下载器：把「文件页」交给系统浏览器，用户下完把压缩包拖进来装 */
 async function startDownload(mod: NexusMod, file: NexusFile) {
   const key = `${mod.id}:${file.fileId}`;
   startingFile.value = key;
   try {
-    await window.api.openModPage(mod.id);
-    notify(`已在浏览器打开「${mod.name}」的页面，下载后把压缩包拖进本程序即可安装`);
+    // 直接开文件页（?tab=files&file_id=…）：落到介绍页还得让用户自己找 Files 标签
+    const result = await window.api.openModFilePage(mod.id, file.fileId);
+    if (result.ok) {
+      notify(`已在浏览器打开「${mod.name}」的下载页，下载后把压缩包拖进本程序即可安装`);
+    } else {
+      notify(result.message ?? '打开下载页失败', 'err');
+    }
+  } catch (err) {
+    notify((err as Error).message, 'err');
   } finally {
     startingFile.value = null;
   }

@@ -338,8 +338,8 @@ const EN: Record<string, string> = {
   '启用 {0} 失败': 'Failed to enable {0}',
   '禁用 {0} 失败': 'Failed to disable {0}',
   '已关联到 N 网模组 #{0}': 'Linked to Nexus mod #{0}',
-  '已在浏览器打开「{0}」的页面，下载后把压缩包拖进本程序即可安装':
-    'Opened the page for "{0}" in your browser — drag the downloaded archive into this app to install',
+  '已在浏览器打开「{0}」的下载页，下载后把压缩包拖进本程序即可安装':
+    'Opened the download page for "{0}" in your browser — drag the downloaded archive into this app to install',
   '已导入 {0} 条模组资料': 'Imported {0} mod records',
   '已还原{0}：回到作者写的原值': "Restored {0}: back to the author's original text",
   '已重排 {0} 个模组（顺序文件已备份）': 'Reordered {0} mods (load order backed up)',

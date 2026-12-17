@@ -577,6 +577,8 @@ export interface ForgeApi {
   clearNxm(): Promise<{ ok: boolean }>;
   registerNxmProtocol(): Promise<{ ok: boolean; message: string }>;
   openModPage(modId: number): Promise<{ ok: boolean; message?: string }>;
+  /** 文件页（?tab=files），fileId 用来定位到具体那一行 */
+  openModFilePage(modId: number, fileId: number | null): Promise<{ ok: boolean; message?: string; url?: string }>;
   nexusSearchPage(keyword: string): Promise<{
     ok: boolean;
     message?: string;

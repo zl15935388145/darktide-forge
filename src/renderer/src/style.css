@@ -3720,15 +3720,24 @@ input[type='checkbox'] {
 }
 /* ---------------- 发现页卡片：内联下载与版本下拉 ---------------- */
 
+/* 「已安装」徽标：排在左上星标右侧，两者各占一段，不再压在同一个角上
+   left = 8px 边距 + 26px 星标 + 6px 间隙；top 让 18px 高的徽标与 26px 星标垂直居中 */
 .card-installed {
   position: absolute;
-  left: 8px;
-  top: 8px;
+  left: 40px;
+  top: 12px;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
   font-size: 10.5px;
-  padding: 1px 7px;
+  line-height: 1;
   border-radius: 4px;
   background: color-mix(in srgb, var(--ok) 86%, transparent);
   color: #10160f;
+  /* 只是标签，别挡住下面封面的点击 */
+  pointer-events: none;
+  z-index: 1;
 }
 
 .card-dl {

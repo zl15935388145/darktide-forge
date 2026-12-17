@@ -114,6 +114,9 @@ const api = {
   clearNxm: () => ipcRenderer.invoke('nxm:clear'),
   registerNxmProtocol: () => ipcRenderer.invoke('nxm:registerProtocol'),
   openModPage: (modId: number) => ipcRenderer.invoke('nxm:openModPage', modId),
+  /** 打开模组的文件页（带 ?tab=files），有 fileId 时定位到具体那一行 */
+  openModFilePage: (modId: number, fileId: number | null) =>
+    ipcRenderer.invoke('nxm:openFilePage', modId, fileId),
   nexusSearchPage: (keyword: string) => ipcRenderer.invoke('nexus:searchPage', keyword),
   /** nxm 请求：不带下载器，主进程直接把文件页开在系统浏览器里 */
   nxmDownload: (id: string) => ipcRenderer.invoke('nxm:download', id),
