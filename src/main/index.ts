@@ -18,7 +18,6 @@ import {
   setEnabled,
   setEnabledMany,
   moveMod,
-  moveModsBefore,
   reorderMods,
   disableAll,
   checkOrder,
@@ -37,6 +36,7 @@ import {
   readTextFile,
 } from '../core/loadOrder.ts';
 import { autoSortMods } from '../core/autoOrder.ts';
+import { isMovePosition, moveMods, type MovePosition } from '../core/moveMods.ts';
 import { activeRules, mandatoryHead, orderPairs, parseRules, ruleFindings, setActiveRules, type DarktideRules } from '../core/modRules.ts';
 import { isSafeFolderName, probeGame, readModInfo, scanMods } from '../core/scanMods.ts';
 import { looksLikeGameDir } from '../core/gameDirectory.ts';
@@ -1897,6 +1897,43 @@ function registerIpc(): void {
     return result;
   };
 
+  /** 日志里的动作名，和排序动作一一对应 */
+  const POSITION_LABEL: Record<MovePosition, string> = { before: '上方', after: '下方', start: '最前', end: '最后' };
+
+  /**
+   * 统一的「改顺序」落地：读文本 → moveMods 算新序列 → reorderMods 写回。
+   * 返回里带上新顺序和实际搬动的条目，渲染层据此做「新位置高亮」。
+   *
+   * 注意「没动」不算失败：目标就在原位、目标在移动组里这些情况只是不需要写盘，
+   * 渲染层应该静默处理，而不是弹一条红字。
+   */
+  const moveGroup = async (
+    action: string,
+    ids: string[],
+    targetId: string | null,
+    position: MovePosition,
+  ) => {
+    const box: { move?: ReturnType<typeof moveMods> } = {};
+    const result = await editOrder(
+      action,
+      (text) => {
+        const names = parseLoadOrder(text)
+          .filter((e) => e.kind === 'mod')
+          .map((e) => e.name);
+        const move = moveMods(names, ids, targetId, position);
+        box.move = move;
+        if (!move.changed) return { text, changed: false, reason: move.reason };
+        return reorderMods(text, move.order);
+      },
+      { count: ids.length, target: targetId, position },
+    );
+
+    const move = box.move;
+    if (!move?.changed) return { ok: true, changed: false, message: move?.reason, order: move?.order ?? [] };
+    if (!result.ok) return { ...result, changed: false };
+    return { ...result, changed: true, moved: move.moved, order: move.order };
+  };
+
   ipcMain.handle('order:setEnabled', async (_e, name: string, enabled: boolean) =>
     editOrder(enabled ? '启用' : '禁用', (text) => setEnabled(text, name, enabled), { name }));
 
@@ -1940,6 +1977,9 @@ function registerIpc(): void {
    * 拖动排序：一次可能带着多个模组，整组挪到 beforeName 之前（null = 末尾）。
    * 用「挪到谁前面」而不是「插入到第几号位」，是因为索引在渲染层和多选组里
    * 很容易算错一位，而名字是稳定的。
+   *
+   * 这里和 order:moveGroup 走的是同一个 moveMods：拖拽、置顶置底、移到某行上下方，
+   * 算法只有一份，结果才可预测。
    */
   ipcMain.handle('order:moveMany', async (_e, names: string[], beforeName: string | null) => {
     if (!Array.isArray(names) || names.length === 0) return { ok: false, message: '没有要移动的模组' };
@@ -1960,7 +2000,43 @@ function registerIpc(): void {
       return { ok: false, message: `${reservedMoved.join('、')} 不该出现在加载顺序里，先把它删掉` };
     }
 
-    return editOrder('拖动排序', (text) => moveModsBefore(text, safe, before), { count: safe.length, before });
+    return moveGroup('拖动排序', safe, before, before ? 'before' : 'end');
+  });
+
+  /**
+   * 排序的唯一入口：把一组模组挪到 targetId 的上方 / 下方 / 最前 / 最后。
+   *
+   * 渲染层所有排序动作（拖拽、行菜单、指定位置弹窗、↑↓、撤销）最后都落到这里，
+   * 因此「算法只有一份」是结构上保证的，不靠调用方自觉。
+   */
+  ipcMain.handle('order:moveGroup', async (_e, ids: string[], targetId: string | null, position: unknown) => {
+    if (!Array.isArray(ids) || ids.length === 0) return { ok: false, message: '没有要移动的模组' };
+    const safe = [...new Set(ids.filter((n): n is string => typeof n === 'string' && isSafeFolderName(n)))];
+    if (safe.length === 0) return { ok: false, message: '选中的目录名都不合法' };
+    if (!isMovePosition(position)) return { ok: false, message: '不认识的移动位置' };
+
+    const target = typeof targetId === 'string' && isSafeFolderName(targetId) ? targetId : null;
+    if ((position === 'before' || position === 'after') && !target) {
+      return { ok: false, message: '目标位置不合法' };
+    }
+
+    const reserved = [...safe, ...(target ? [target] : [])].filter((n) => isReservedFolder(n));
+    if (reserved.length > 0) {
+      return { ok: false, message: `${[...new Set(reserved)].join('、')} 不该出现在加载顺序里，先把它删掉` };
+    }
+
+    return moveGroup(`排序（${POSITION_LABEL[position]}）`, safe, target, position);
+  });
+
+  /**
+   * 按给定顺序整份写回：撤销上一次移动、恢复打开页面时的原始顺序都用它。
+   * 只是把名字序列重排，注释 / 空行 / 禁用前缀都原地不动（reorderMods 保证）。
+   */
+  ipcMain.handle('order:applyOrder', async (_e, ids: string[]) => {
+    if (!Array.isArray(ids) || ids.length === 0) return { ok: false, message: '没有要恢复的顺序' };
+    const safe = ids.filter((n): n is string => typeof n === 'string' && isSafeFolderName(n));
+    if (safe.length !== ids.length) return { ok: false, message: '顺序里有不合法的目录名' };
+    return editOrder('恢复顺序', (text) => reorderMods(text, safe), { count: safe.length });
   });
 
   /**

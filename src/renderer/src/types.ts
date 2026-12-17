@@ -450,6 +450,17 @@ export interface ForgeApi {
   ): Promise<{ ok: boolean; message?: string; changedNames?: string[]; missing?: string[] }>;
   moveMod(name: string, target: number): Promise<{ ok: boolean; message?: string }>;
   moveManyMods(names: string[], beforeName: string | null): Promise<{ ok: boolean; message?: string }>;
+  /**
+   * 排序的统一入口。changed=false 表示「本来就在那个位置」，不是错误。
+   * order 是新顺序，moved 是实际搬动的条目，界面用来给新位置打高亮。
+   */
+  moveGroup(
+    ids: string[],
+    targetId: string | null,
+    position: 'before' | 'after' | 'start' | 'end',
+  ): Promise<{ ok: boolean; changed?: boolean; message?: string; order?: string[]; moved?: string[]; backupPath?: string | null }>;
+  /** 整份顺序写回（撤销 / 恢复原始排序） */
+  applyOrder(ids: string[]): Promise<{ ok: boolean; message?: string }>;
   autoSortOrder(dryRun: boolean): Promise<{
     ok: boolean;
     message?: string;

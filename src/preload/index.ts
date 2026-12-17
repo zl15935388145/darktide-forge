@@ -20,6 +20,11 @@ const api = {
   setManyEnabled: (names: string[], enabled: boolean) => ipcRenderer.invoke('order:setMany', names, enabled),
   moveMod: (name: string, target: number) => ipcRenderer.invoke('order:move', name, target),
   moveManyMods: (names: string[], beforeName: string | null) => ipcRenderer.invoke('order:moveMany', names, beforeName),
+  /** 排序的唯一入口：把一组模组挪到目标上方/下方/最前/最后 */
+  moveGroup: (ids: string[], targetId: string | null, position: 'before' | 'after' | 'start' | 'end') =>
+    ipcRenderer.invoke('order:moveGroup', ids, targetId, position),
+  /** 整份顺序写回：撤销、恢复原始排序 */
+  applyOrder: (ids: string[]) => ipcRenderer.invoke('order:applyOrder', ids),
   autoSortOrder: (dryRun: boolean) => ipcRenderer.invoke('order:autoSort', dryRun),
   disableAll: () => ipcRenderer.invoke('order:disableAll'),
   /** 一键修复顺序文件：清失效行 / 补未登记 / 从零生成 */

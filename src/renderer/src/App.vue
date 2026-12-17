@@ -32,6 +32,7 @@ import { modIdFromHomepage } from '../../core/nexusLink.ts';
 import { mergeNetDetail } from '../../core/netDetail.ts';
 import { sortUpdateRows } from '../../core/updates.ts';
 import { isReservedFolder } from '../../core/reserved.ts';
+import { moveMods, type MovePosition } from '../../core/moveMods.ts';
 import { OFFLINE_MODEL_BYTES, formatMb, offlineStateText } from '../../core/offlineTranslate.ts';
 import type { ExportModRow } from '../../core/export.ts';
 import {
@@ -2345,6 +2346,11 @@ async function refresh() {
     }
     const order = await window.api.readOrder();
     entries.value = order?.entries ?? [];
+    // 第一次读到顺序时留一份原始序列：「恢复初始」和「已修改」标记都以它为基准。
+    // 之后每次 refresh 都不覆盖 —— 否则刚拖完一行就被当成「原始顺序」了。
+    if (orderBaseline.value.length === 0) {
+      orderBaseline.value = orderMods.value.map((e) => e.name);
+    }
     // 社区规则跟着一起刷：依赖页和诊断页都要用，单独请求一次比两个页面各请求一次省事
     void loadRules();
     // 顺手清掉指向已不存在模组的缓存条目（用户在文件管理器里直接删目录时留下的）。
@@ -2380,6 +2386,9 @@ async function applyGameDir(path: string, force = false): Promise<void> {
       return;
     }
     suspectGameDir.value = null;
+    // 换了游戏目录就是另一份顺序文件，旧的历史和基准都失效
+    orderBaseline.value = [];
+    orderHistory.value = [];
     notify('游戏目录已保存');
     await refresh();
   } finally {
@@ -3392,24 +3401,15 @@ async function toggleByName(folder: string, name: string, enabled: boolean) {
   }
 }
 async function moveBy(folder: string, delta: number) {
-  // 连点两次 ↑ 会把两次都按同一份旧顺序算，结果只挪一格甚至错位；一次只放一个进来
-  if (rowBusy.value) return;
-  const list = orderMods.value;
-  const index = list.findIndex((e) => e.name === folder);
+  // 连点两次 ↑ 会把两次都按同一份旧顺序算，结果只挪一格甚至错位；一次只放一个进来。
+  // 单步上下移也走 applyMove：目标用相邻行的名字，不碰索引
+  if (rowBusy.value || dragBusy.value) return;
+  const list = orderNames();
+  const index = list.findIndex((n) => n === folder);
   if (index < 0) return;
-  const target = index + delta;
-  if (target < 0 || target >= list.length) return;
-  rowBusy.value = true;
-  try {
-    const result = await window.api.moveMod(folder, target);
-    if (!result.ok) {
-      notify(result.message ?? '移动失败', 'err');
-      return;
-    }
-    await refresh();
-  } finally {
-    rowBusy.value = false;
-  }
+  const neighbor = list[index + delta];
+  if (!neighbor) return;
+  await applyMove([folder], neighbor, delta < 0 ? 'before' : 'after');
 }
 async function openFolder(mod: InstalledMod) {
   const result = await window.api.openModFolder(mod.folder);
@@ -3423,9 +3423,21 @@ const dragNames = ref<string[]>([]);
 /** 落点所在的行与上/下半边，只负责画那条插入线 */
 const dropRow = ref<string | null>(null);
 const dropSide = ref<'top' | 'bottom' | null>(null);
-/** 落点换算出来的「插到谁前面」；null 表示插到末尾 */
-const dropBefore = ref<string | null>(null);
+/** 落在列表空白处：上沿 = 置顶、下沿 = 置底 */
+const dropEdge = ref<'top' | 'bottom' | null>(null);
+/** 落点非法（拖到自己或选中组里）：整行列表给一层红色提示，不画插入线 */
+const dropBad = ref(false);
 const dragBusy = ref(false);
+/** 列表滚动容器：拖到上下边缘时自动滚，否则几十行根本拖不到头 */
+const orderListEl = ref<HTMLElement | null>(null);
+let dragScrollAt = 0;
+/** 每次改顺序前的旧序列，Ctrl+Z 逐级回退（只在本次运行内有效） */
+const orderHistory = ref<string[][]>([]);
+/** 进入顺序页时的原始序列，「恢复初始」用它对照 */
+const orderBaseline = ref<string[]>([]);
+/** 刚落到新位置的行，短暂高亮 */
+const orderFlash = ref<string[]>([]);
+let orderFlashTimer = 0;
 const orderEnabledCount = computed(() => orderMods.value.filter((e) => e.enabled).length);
 /**
  * 顺序页的「这行有问题吗」。
@@ -3445,37 +3457,186 @@ const issueByName = computed(() => {
 function issuesOfName(name: string) {
   return issueByName.value.get(name) ?? [];
 }
-/** 顺序行的「⋯」菜单：置顶 / 置底 / 打开文件夹，比连点 ↑↓ 直观 */
+/** 顺序行的「⋯」菜单：置顶 / 置底 / 移动到某行上下方 / 打开文件夹 */
 const ORDER_ROW_MENU = computed(() => [
   { label: t('order.menuTop'), key: 'top' },
   { label: t('order.menuBottom'), key: 'bottom' },
   { type: 'divider' as const, key: 'd1' },
+  { label: t('order.menuBefore'), key: 'before' },
+  { label: t('order.menuAfter'), key: 'after' },
+  { type: 'divider' as const, key: 'd2' },
   { label: t('ctx.openFolder'), key: 'folder' },
 ]);
+
+/** 当前列表的顺序（名字数组，和顺序文件里的写法一致） */
+function orderNames(): string[] {
+  return orderMods.value.map((e) => e.name);
+}
+/** 某个入口要搬的组：点在已勾选的行上就是整组，否则只搬它自己 */
+function groupFor(name: string): string[] {
+  if (orderPicked.value.includes(name) && orderPicked.value.length > 1) {
+    // 按列表顺序取，保证组内相对顺序和用户看到的一致
+    return orderNames().filter((n) => orderPicked.value.includes(n));
+  }
+  return [name];
+}
+function rememberOrder(): void {
+  orderHistory.value = [...orderHistory.value.slice(-29), orderNames()];
+}
+function flashOrderRows(names: string[]): void {
+  orderFlash.value = [...names];
+  window.clearTimeout(orderFlashTimer);
+  orderFlashTimer = window.setTimeout(() => {
+    orderFlash.value = [];
+  }, 1400);
+}
+/**
+ * 唯一的一次「移动」：先本地算一遍，没变化就静默返回（不发 IPC、不写盘、不弹提示），
+ * 有变化才落盘，成功后刷新并高亮新位置。
+ */
+async function applyMove(ids: string[], targetId: string | null, position: MovePosition): Promise<boolean> {
+  if (rowBusy.value || dragBusy.value) return false;
+  const probe = moveMods(orderNames(), ids, targetId, position);
+  if (!probe.changed) {
+    // 「已经在这个位置了」不算失败，完全不用打扰用户；目标在组里这种才值得说一句
+    if (probe.reason && probe.reason !== '已经在这个位置了') notify(probe.reason, 'ok', 2600);
+    return false;
+  }
+  rememberOrder();
+  dragBusy.value = true;
+  try {
+    const result = await window.api.moveGroup(ids, targetId, position);
+    if (!result.ok) {
+      orderHistory.value.pop();
+      notify(result.message ?? t('order.moveFail'), 'err');
+      return false;
+    }
+    if (result.changed === false) {
+      // 主进程看到的文件内容和界面不一致（比如别人刚改过）：没写盘，历史也撤回去
+      orderHistory.value.pop();
+      return false;
+    }
+    await refresh();
+    flashOrderRows(result.moved ?? ids);
+    notify(ids.length > 1 ? t('order.movedN', { n: ids.length }) : t('order.movedOne'));
+    return true;
+  } finally {
+    dragBusy.value = false;
+  }
+}
+async function undoOrder(): Promise<void> {
+  if (rowBusy.value || dragBusy.value) return;
+  const last = orderHistory.value[orderHistory.value.length - 1];
+  if (!last) {
+    notify(t('order.undoEmpty'), 'ok', 2400);
+    return;
+  }
+  // 必须是普通数组：ref 里的数组是响应式代理，直接过 IPC 会报「could not be cloned」
+  const target = [...last];
+  dragBusy.value = true;
+  try {
+    const result = await window.api.applyOrder(target);
+    if (!result.ok) {
+      notify(result.message ?? t('order.undoFail'), 'err');
+      return;
+    }
+    orderHistory.value = orderHistory.value.slice(0, -1);
+    await refresh();
+    flashOrderRows(target);
+    notify(t('order.undoDone'));
+  } finally {
+    dragBusy.value = false;
+  }
+}
+async function restoreBaselineOrder(): Promise<void> {
+  const base = [...orderBaseline.value];
+  if (base.length === 0 || rowBusy.value || dragBusy.value) return;
+  if (base.join('\n') === orderNames().join('\n')) {
+    notify(t('order.restoreSame'), 'ok', 2400);
+    return;
+  }
+  rememberOrder();
+  dragBusy.value = true;
+  try {
+    const result = await window.api.applyOrder(base);
+    if (!result.ok) {
+      orderHistory.value.pop();
+      notify(result.message ?? t('order.restoreFail'), 'err');
+      return;
+    }
+    await refresh();
+    flashOrderRows(base);
+    notify(t('order.restoreDone'));
+  } finally {
+    dragBusy.value = false;
+  }
+}
+/** 顺序和进入页面时不一样就挂个「已修改」标记，旁边给撤销和恢复 */
+const orderDirty = computed(() => {
+  const base = orderBaseline.value;
+  if (base.length === 0) return false;
+  const now = orderNames();
+  return base.length !== now.length || base.some((n, i) => n !== now[i]);
+});
+/** 指定位置移动：弹窗里选一个目标行，插到它上方或下方 */
+const moveTo = ref<{ open: boolean; mode: 'before' | 'after'; ids: string[] }>({
+  open: false,
+  mode: 'before',
+  ids: [],
+});
+const moveToQuery = ref('');
+function openMoveTo(mode: 'before' | 'after', name: string): void {
+  const ids = groupFor(name);
+  if (orderMods.value.length - ids.length <= 0) {
+    notify(t('order.moveToNoTarget'), 'err');
+    return;
+  }
+  moveTo.value = { open: true, mode, ids };
+  moveToQuery.value = '';
+}
+function closeMoveTo(): void {
+  moveTo.value = { ...moveTo.value, open: false };
+}
+/** 候选目标：排除移动组自己；名字、目录名、中文名都能搜 */
+const moveToCandidates = computed(() => {
+  const q = moveToQuery.value.trim().toLowerCase();
+  const skip = new Set(moveTo.value.ids);
+  return orderMods.value
+    .map((entry, index) => ({ entry, pos: index + 1 }))
+    .filter(({ entry }) => !skip.has(entry.name))
+    .filter(({ entry, pos }) => {
+      if (!q) return true;
+      return (
+        entry.name.toLowerCase().includes(q) ||
+        (zhNameOf(entry.name) || '').toLowerCase().includes(q) ||
+        `${pos}` === q
+      );
+    });
+});
+async function pickMoveTarget(name: string): Promise<void> {
+  // 同上：弹窗里的 ids 是响应式代理，先拷成普通数组再走 IPC
+  const ids = [...moveTo.value.ids];
+  const mode = moveTo.value.mode;
+  closeMoveTo();
+  await applyMove(ids, name, mode);
+}
 async function onOrderRowMenu(key: string, entry: OrderEntry): Promise<void> {
   if (key === 'folder') {
     const mod = mods.value.find((m) => m.folder === entry.name);
     if (mod) await openFolder(mod);
-    else notify('这个目录已经不在 mods 里了', 'err');
+    else notify(t('order.folderGone'), 'err');
     return;
   }
-  const list = orderMods.value;
-  const index = list.findIndex((e) => e.name === entry.name);
-  if (index < 0) return;
-  const target = key === 'top' ? 0 : list.length - 1;
-  if (target === index) return;
-  if (rowBusy.value) return;
-  rowBusy.value = true;
-  try {
-    const result = await window.api.moveMod(entry.name, target);
-    if (!result.ok) notify(result.message ?? '移动失败', 'err');
-    else {
-      notify(key === 'top' ? '已移到最前' : '已移到最末');
-      await refresh();
-    }
-  } finally {
-    rowBusy.value = false;
+  const ids = groupFor(entry.name);
+  if (key === 'top') {
+    await applyMove(ids, null, 'start');
+    return;
   }
+  if (key === 'bottom') {
+    await applyMove(ids, null, 'end');
+    return;
+  }
+  if (key === 'before' || key === 'after') openMoveTo(key, entry.name);
 }
 /** 跳到下一行有问题的模组：把那一行滚进视野并闪一下 */
 function jumpToNextIssue(): void {
@@ -3561,26 +3722,80 @@ function clearDrag(): void {
   dragNames.value = [];
   dropRow.value = null;
   dropSide.value = null;
-  dropBefore.value = null;
+  dropEdge.value = null;
+  dropBad.value = false;
+}
+/** 拖起来的那一小块预览：整组时写明数量，单条就写名字 */
+function makeDragGhost(names: string[]): HTMLElement {
+  const ghost = document.createElement('div');
+  ghost.className = 'drag-ghost';
+  ghost.textContent =
+    names.length > 1 ? t('order.dragGhostN', { n: names.length }) : zhNameOf(names[0]) || names[0];
+  document.body.appendChild(ghost);
+  return ghost;
+}
+/**
+ * 靠近列表上下边缘时自动滚动。
+ * dragover 每秒能来几十次，这里按时间节流：滚太快会越过目标行，滚太慢又拖不到头。
+ */
+function autoScrollDrag(event: DragEvent): void {
+  const el = orderListEl.value;
+  if (!el) return;
+  const now = performance.now();
+  if (now - dragScrollAt < 28) return;
+  const rect = el.getBoundingClientRect();
+  const EDGE = 48;
+  let delta = 0;
+  if (event.clientY - rect.top < EDGE) delta = -16;
+  else if (rect.bottom - event.clientY < EDGE) delta = 16;
+  if (delta === 0) return;
+  dragScrollAt = now;
+  el.scrollTop += delta;
 }
 function onOrderDragStart(name: string, event: DragEvent): void {
-  // 拖已勾选的行 = 拖整组；拖没勾选的行 = 只拖这一行（不顺手清掉用户的勾选，容易误操作）
-  dragNames.value = orderPicked.value.includes(name) && orderPicked.value.length > 1 ? [...orderPicked.value] : [name];
+  if (rowBusy.value) {
+    event.preventDefault();
+    return;
+  }
+  // 拖已勾选的行 = 拖整组；拖没勾选的行 = 只拖这一行，顺手清掉旧的选择 ——
+  // 否则「我只拖了一行，怎么搬走了三个」这种歧义一定会发生
+  const pickedGroup = orderPicked.value.includes(name) && orderPicked.value.length > 1;
+  if (!pickedGroup && orderPicked.value.length > 0) orderPicked.value = [];
+  dragNames.value = pickedGroup ? orderNames().filter((n) => orderPicked.value.includes(n)) : [name];
+  dropRow.value = null;
+  dropSide.value = null;
+  dropEdge.value = null;
+  dropBad.value = false;
   if (event.dataTransfer) {
     event.dataTransfer.effectAllowed = 'move';
     // Firefox 不写 data 就根本不开始拖动
     event.dataTransfer.setData('text/plain', name);
+    const ghost = makeDragGhost(dragNames.value);
+    event.dataTransfer.setDragImage(ghost, 14, 14);
+    // 浏览器要等下一帧才截图，立刻移除会让预览退回原始行
+    window.setTimeout(() => ghost.remove(), 0);
   }
 }
-function onOrderDragOver(name: string, index: number, event: DragEvent): void {
+function onOrderDragOver(name: string, event: DragEvent): void {
   if (dragNames.value.length === 0) return;
+  // 拖到自己身上或选中组里：明确禁止，不给插入线，光标显示不可放
+  if (dragNames.value.includes(name)) {
+    dropBad.value = true;
+    dropRow.value = null;
+    dropSide.value = null;
+    dropEdge.value = null;
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+    return;
+  }
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  // 上半边插到本行之前，下半边插到下一行之前；最后一行下半边就是末尾
+  // 上半边插到本行之前，下半边插到本行之后
   const topHalf = event.clientY - rect.top < rect.height / 2;
+  dropBad.value = false;
+  dropEdge.value = null;
   dropRow.value = name;
   dropSide.value = topHalf ? 'top' : 'bottom';
-  const next = orderMods.value[index + 1];
-  dropBefore.value = topHalf ? name : next ? next.name : null;
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  autoScrollDrag(event);
 }
 function onOrderDragLeave(name: string): void {
   if (dropRow.value === name) {
@@ -3588,35 +3803,38 @@ function onOrderDragLeave(name: string): void {
     dropSide.value = null;
   }
 }
-/** 已经贴在目标位置上就别发请求了，否则只会收到一句「内容没有变化」的噪音 */
-function isNoopDrop(names: string[], before: string | null): boolean {
-  if (before && names.some((n) => n.toLowerCase() === before.toLowerCase())) return true;
-  const indexes = names
-    .map((n) => orderMods.value.findIndex((e) => e.name.toLowerCase() === n.toLowerCase()))
-    .filter((i) => i >= 0);
-  if (indexes.length === 0) return true;
-  const last = Math.max(...indexes);
-  if (before === null) return last === orderMods.value.length - 1;
-  return orderMods.value[last + 1]?.name.toLowerCase() === before.toLowerCase();
+/** 落在行的空隙里：第一行以上算置顶，最后一行以下算置底 */
+function onOrderListOver(event: DragEvent): void {
+  if (dragNames.value.length === 0) return;
+  autoScrollDrag(event);
+  const el = event.currentTarget as HTMLElement;
+  if ((event.target as HTMLElement | null)?.closest?.('.orow')) return;
+  const rows = [...el.querySelectorAll<HTMLElement>('.orow:not(.tour-demo)')];
+  if (rows.length === 0) return;
+  const last = rows[rows.length - 1].getBoundingClientRect();
+  const first = rows[0].getBoundingClientRect();
+  dropBad.value = false;
+  dropRow.value = null;
+  dropSide.value = null;
+  dropEdge.value = event.clientY > last.bottom ? 'bottom' : event.clientY < first.top ? 'top' : null;
 }
-async function onOrderDrop(): Promise<void> {
+async function onOrderDrop(event: DragEvent): Promise<void> {
   const names = [...dragNames.value];
-  const before = dropBefore.value;
-  const side = dropSide.value;
-  clearDrag();
-  if (names.length === 0 || side === null) return;
-  if (isNoopDrop(names, before)) return;
-  dragBusy.value = true;
-  try {
-    const result = await window.api.moveManyMods(names, before);
-    if (!result.ok) {
-      notify(result.message ?? '移动失败', 'err');
-      return;
+  const bad = dropBad.value;
+  let target: string | null = null;
+  let position: MovePosition | null = null;
+  if (!bad) {
+    if (dropEdge.value === 'top') position = 'start';
+    else if (dropEdge.value === 'bottom') position = 'end';
+    else if (dropRow.value) {
+      target = dropRow.value;
+      position = dropSide.value === 'top' ? 'before' : 'after';
     }
-    await refresh();
-  } finally {
-    dragBusy.value = false;
   }
+  clearDrag();
+  if (names.length === 0 || !position) return;
+  event.preventDefault();
+  await applyMove(names, target, position);
 }
 /* ---------- 自动排序：先只算不写，用户看到移动清单再落盘 ---------- */
 type SortMove = { name: string; from: number; to: number };
@@ -5899,6 +6117,14 @@ function onGlobalKey(event: KeyboardEvent): void {
       }
       return;
     }
+    if (lower === 'z') {
+      // 只接管「加载顺序」页的撤销：别的页面没有排序可退，Ctrl+Z 留给系统
+      if (view.value === 'order') {
+        event.preventDefault();
+        void undoOrder();
+      }
+      return;
+    }
     if (lower === 'd') {
       event.preventDefault();
       clearPick();
@@ -8069,6 +8295,17 @@ function onGlobalKey(event: KeyboardEvent): void {
           <template v-else-if="view === 'order'">
             <div class="toolbar">
               <span class="count">{{ t('order.summary', { total: orderMods.length, enabled: orderEnabledCount }) }}</span>
+              <!-- 每次移动都已经落盘（自动留 .bak），所以这里不是「未保存」而是「改过」，
+                   旁边直接给撤销和恢复，比留一个保存按钮更符合桌面软件的手感 -->
+              <span v-if="orderDirty" class="order-state">
+                <span class="order-state-chip">{{ t('order.changedChip') }}</span>
+                <button class="order-state-btn" :disabled="orderHistory.length === 0 || dragBusy" :title="t('order.undoTip')" @click="undoOrder">
+                  {{ t('order.undo') }}
+                </button>
+                <button class="order-state-btn" :disabled="dragBusy" :title="t('order.restoreTip')" @click="restoreBaselineOrder">
+                  {{ t('order.restore') }}
+                </button>
+              </span>
               <div class="spacer"></div>
               <AppButton
                 v-if="issues.length > 0"
@@ -8087,7 +8324,13 @@ function onGlobalKey(event: KeyboardEvent): void {
               </AppButton>
             </div>
             <div class="order-grid">
-              <div class="order-list">
+              <div
+                ref="orderListEl"
+                class="order-list"
+                :class="{ 'drop-invalid': dropBad, 'drop-top-zone': dropEdge === 'top', 'drop-bottom-zone': dropEdge === 'bottom' }"
+                @dragover.prevent="onOrderListOver"
+                @drop.prevent="onOrderDrop"
+              >
                 <div class="order-hint">
                   {{ t('order.hintPrefix') }} <span class="drag-handle demo"><Icon name="drag" :size="13" /></span> {{ t('order.hintSuffix') }}
                 </div>
@@ -8116,11 +8359,12 @@ function onGlobalKey(event: KeyboardEvent): void {
                     dragging: dragNames.includes(entry.name),
                     'drop-top': dropRow === entry.name && dropSide === 'top',
                     'drop-bottom': dropRow === entry.name && dropSide === 'bottom',
+                    'just-moved': orderFlash.includes(entry.name),
                   }"
                   draggable="true"
                   @click="onOrderRowClick(entry, $event)"
                   @dragstart="onOrderDragStart(entry.name, $event)"
-                  @dragover.prevent="onOrderDragOver(entry.name, i, $event)"
+                  @dragover.prevent="onOrderDragOver(entry.name, $event)"
                   @dragleave="onOrderDragLeave(entry.name)"
                   @drop.prevent="onOrderDrop"
                   @dragend="clearDrag"
@@ -8261,6 +8505,38 @@ function onGlobalKey(event: KeyboardEvent): void {
           </div>
         </div>
         <!-- 关联 N 网：一半模组没有 info.json，版本检查和图标都得靠用户补这一次 -->
+        <!-- 移动到指定模组下方 / 上方：几十行的时候翻着找目标太慢，这里直接搜 -->
+        <AppDialog
+          :open="moveTo.open"
+          :title="moveTo.mode === 'before' ? t('order.moveToTitleBefore') : t('order.moveToTitleAfter')"
+          :sub="t('order.moveToDesc', { n: moveTo.ids.length })"
+          @close="closeMoveTo"
+        >
+          <n-input
+            v-model:value="moveToQuery"
+            size="small"
+            clearable
+            :placeholder="t('order.moveToSearch')"
+          />
+          <div class="moveto-list">
+            <button
+              v-for="item in moveToCandidates"
+              :key="item.entry.name"
+              class="moveto-row"
+              @click="pickMoveTarget(item.entry.name)"
+            >
+              <span class="moveto-idx">{{ String(item.pos).padStart(2, '0') }}</span>
+              <span class="moveto-name">{{ zhNameOf(item.entry.name) || item.entry.name }}</span>
+              <span class="moveto-folder">mods/{{ item.entry.name }}</span>
+            </button>
+            <div v-if="moveToCandidates.length === 0" class="moveto-empty">
+              {{ t('order.moveToEmpty') }}
+            </div>
+          </div>
+          <template #footer>
+            <AppButton @click="closeMoveTo">{{ t('modals.cancel') }}</AppButton>
+          </template>
+        </AppDialog>
         <div v-if="linkEditFor" class="modal-mask" @click.self="closeLinkEdit">
           <div class="modal">
             <div class="modal-head">
