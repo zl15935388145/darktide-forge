@@ -38,6 +38,11 @@ export interface AutoSortResult {
   cycles: string[];
   /** 被引用但没有登记在顺序文件里的名字（可能没装，也可能装了没登记） */
   missing: string[];
+  /**
+   * missing 按「谁声明的」分组：谁缺了哪几个前置。
+   * 只报一句「N 个模组声明了 M 条依赖但都没装」，用户不知道该装什么，这里必须能落到名字。
+   */
+  missingBy: { name: string; deps: string[] }[];
   /** 真正参与排序的约束条数（两端都在顺序文件里的边） */
   constraints: number;
   /** 其中来自社区规则表的条数（.mod 里没写、但社区约定必须满足的先后） */
@@ -75,6 +80,7 @@ export function autoSortMods(
       moved: [],
       cycles: [],
       missing: [],
+      missingBy: [],
       constraints: 0,
       ruleConstraints: 0,
       pinned: [],
@@ -112,6 +118,16 @@ export function autoSortMods(
   }
 
   const missing = new Set<string>();
+  /** missing 反过来按模组归档：谁缺了哪几个前置。同一个名字只记一次 */
+  const missingBy = new Map<string, string[]>();
+  const noteMissing = (owner: string, dep: string): void => {
+    missing.add(dep);
+    const key = lower(owner);
+    const list = missingBy.get(key) ?? [];
+    if (list.some((d) => lower(d) === lower(dep))) return;
+    list.push(dep);
+    missingBy.set(key, list);
+  };
   /** 真正进了图的边。指向没装模组的声明不算 —— 它们排不了任何东西 */
   let constraints = 0;
   /** 其中来自社区规则表的条数 */
@@ -141,15 +157,15 @@ export function autoSortMods(
     declared += node.requires.length + node.loadAfter.length + node.loadBefore.length;
 
     for (const dep of node.requires) {
-      if (!indexOf.has(lower(dep))) missing.add(dep);
+      if (!indexOf.has(lower(dep))) noteMissing(name, dep);
       addEdge(dep, name);
     }
     for (const dep of node.loadAfter) {
-      if (!indexOf.has(lower(dep))) missing.add(dep);
+      if (!indexOf.has(lower(dep))) noteMissing(name, dep);
       addEdge(dep, name);
     }
     for (const dep of node.loadBefore) {
-      if (!indexOf.has(lower(dep))) missing.add(dep);
+      if (!indexOf.has(lower(dep))) noteMissing(name, dep);
       addEdge(name, dep);
     }
   }
@@ -192,6 +208,10 @@ export function autoSortMods(
       moved: [],
       cycles,
       missing: [...missing],
+      missingBy: [...missingBy].map(([key, deps]) => ({
+        name: orderNames[indexOf.get(key)!] ?? key,
+        deps,
+      })),
       constraints,
       ruleConstraints,
       pinned,
@@ -213,6 +233,10 @@ export function autoSortMods(
     moved,
     cycles: [],
     missing: [...missing],
+    missingBy: [...missingBy].map(([key, deps]) => ({
+      name: orderNames[indexOf.get(key)!] ?? key,
+      deps,
+    })),
     constraints,
     ruleConstraints,
     pinned,

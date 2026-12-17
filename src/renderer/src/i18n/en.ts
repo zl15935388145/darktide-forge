@@ -3,7 +3,7 @@
  */
 export default {
   app: {
-    tagline: 'Darktide mod workshop',
+    tagline: 'Darktide mod manager',
     noGameTitle: 'Set your game folder first',
     noGameDesc1: 'Pick the install folder of Warhammer 40,000: DARKTIDE in Steam (the level that contains the mods folder).',
     noGameDesc2: 'The app only reads and writes the mods folder and mod_load_order.txt; the game itself is never touched.',
@@ -300,7 +300,7 @@ export default {
       asking: 'Asking Nexus: {label}',
       updateChecking: 'Checking…',
       downloading: 'Downloading {percent}%',
-      available: 'v{version} is out — click to download',
+      available: 'v{version} available',
       ready: 'v{version} ready to install',
       latest: 'v{version} is the latest',
     },
@@ -409,6 +409,13 @@ export default {
     jumpIssue: 'Jump to next problem ({n})',
     jumpIssueTip: 'Jumps to each problematic row; the right panel lists the cause and a fix button',
     autoSort: 'Auto sort',
+    idleSatisfied: 'All {n} load-order constraints are already satisfied; nothing needs to move',
+    idleSatisfiedRule:
+      'All {n} load-order constraints are already satisfied ({r} from the community rules table); nothing needs to move',
+    idleAllMissing:
+      '{a} mod(s) declare {b} dependencies, but none of those mods are in the load order (not installed or disabled): {list}. Install and enable them, then run auto-sort again',
+    namesMore: 'and {n} more',
+    idleNoDecl: 'No mod declares any dependency; the order stays as it is',
     sorting: 'Calculating…',
     sortTip: 'Sorts by the require / load_after / load_before each mod declares; mods without dependencies stay put',
     hintPrefix: 'Hold',
@@ -1103,6 +1110,11 @@ export default {
     installCount: 'Install {n}',
     closeToast: 'Close',
   },
+  notice: {
+    title: 'Notifications',
+    clear: 'Clear',
+    empty: 'Nothing to show from this session yet',
+  },
   settings: {
     title: 'Settings',
     desc: 'Changes apply immediately — there is no Save button',
@@ -1300,6 +1312,26 @@ export default {
       updHintAvailable: 'Version v{v} is available — click to download',
       updHintReady: 'Download finished — click to restart and install',
       updHintDev: 'Update checks are disabled in dev mode (only active in a packaged install)',
+      changelog: 'Changelog',
+      changelogHint: 'What changed in every version; you are on v{v}',
+      changelogView: 'Open',
     },
+  },
+  changelog: {
+    title: 'Changelog',
+    sub: 'You are on v{v}; earlier versions are listed below',
+    subNew: 'What changed in v{v}',
+    kindAdd: 'New',
+    kindTweak: 'Changed',
+    kindFix: 'Fixed',
+    draft: 'Unreleased',
+    current: 'Current',
+    empty: 'No notes for this version',
+    fromRelease: 'Taken from the GitHub release',
+    fromLocal: 'Taken from the changelog bundled with this build',
+    viewAll: 'See the full log',
+    newTitle: 'Version v{v} is available',
+    download: 'Download and install',
+    restart: 'Restart and install',
   },
 };

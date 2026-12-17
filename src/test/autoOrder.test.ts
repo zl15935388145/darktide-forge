@@ -98,7 +98,7 @@ test('自动排序：一条依赖都没声明时说「没有模组声明依赖�
   assert.equal(r.reason, '没有模组声明依赖，顺序保持原样');
 });
 
-test('自动排序：依赖指向没装的模组时，说明没有可调整的约束', () => {
+test('自动排序：依赖指向没装的模组时，要能说出是谁缺了什么', () => {
   // 真实场景：guarantee_weapon_swap 声明 load_after[modding_tools, MultiBind]，两个都没装
   const r = autoSortMods(
     ['a', 'b'],
@@ -110,6 +110,29 @@ test('自动排序：依赖指向没装的模组时，说明没有可调整的�
   assert.equal(r.declarers, 1);
   assert.deepEqual(r.missing.sort(), ['MultiBind', 'modding_tools']);
   assert.equal(r.reason, '1 个模组声明了 2 条依赖，但指向的模组都没装，没有可调整的约束');
+  // 通知里要落到「哪个模组缺哪几个前置」，否则用户没法处理
+  assert.deepEqual(r.missingBy, [{ name: 'a', deps: ['modding_tools', 'MultiBind'] }]);
+});
+
+test('自动排序：missingBy 按模组分组，重复声明只记一次', () => {
+  const r = autoSortMods(
+    ['a', 'b', 'c'],
+    [
+      node('a', { requires: ['x'], loadAfter: ['x', 'y'] }),
+      node('b', { loadBefore: ['z'] }),
+      node('c'),
+    ],
+  );
+  assert.equal(r.missingBy.length, 2);
+  assert.deepEqual(r.missingBy.find((m) => m.name === 'a')?.deps, ['x', 'y']);
+  assert.deepEqual(r.missingBy.find((m) => m.name === 'b')?.deps, ['z']);
+  assert.deepEqual(r.missing.sort(), ['x', 'y', 'z']);
+});
+
+test('自动排序：全都装齐时 missingBy 是空数组', () => {
+  const r = autoSortMods(['a', 'b'], [node('a', { requires: ['b'] }), node('b')]);
+  assert.deepEqual(r.missing, []);
+  assert.deepEqual(r.missingBy, []);
 });
 
 test('自动排序：有约束且已满足时，报出满足了几条', () => {

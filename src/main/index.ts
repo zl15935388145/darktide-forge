@@ -2080,18 +2080,34 @@ function registerIpc(): void {
 
     if (!plan.ok) {
       logWarn('自动排序没有执行', { cycles: plan.cycles.length, reason: plan.reason });
-      return { ok: false, message: plan.reason, cycles: plan.cycles, missing: plan.missing, ...stats };
+      return { ok: false, message: plan.reason, cycles: plan.cycles, missing: plan.missing, missingBy: plan.missingBy, ...stats };
     }
     if (plan.moved.length === 0) {
-      return { ok: true, changed: false, message: plan.reason, moves: [], missing: plan.missing, ...stats };
+      return {
+        ok: true,
+        changed: false,
+        message: plan.reason,
+        moves: [],
+        missing: plan.missing,
+        missingBy: plan.missingBy,
+        ...stats,
+      };
     }
     if (dryRun) {
-      return { ok: true, changed: true, moves: plan.moved, order: plan.order, missing: plan.missing, ...stats };
+      return {
+        ok: true,
+        changed: true,
+        moves: plan.moved,
+        order: plan.order,
+        missing: plan.missing,
+        missingBy: plan.missingBy,
+        ...stats,
+      };
     }
 
     // 落地时按名字重新匹配一遍最新文本，不怕这中间文件被别处改过
     const result = await editOrder('自动排序', (text) => reorderMods(text, plan.order), { moved: plan.moved.length });
-    return { ...result, moves: plan.moved, missing: plan.missing, ...stats };
+    return { ...result, moves: plan.moved, missing: plan.missing, missingBy: plan.missingBy, ...stats };
   });
 
   ipcMain.handle('order:disableAll', async () => editOrder('全部禁用', (text) => disableAll(text)));
@@ -2863,9 +2879,9 @@ function registerIpc(): void {
     return { ok: results.some((r) => r.ok === true), results };
   });
   ipcMain.handle('links:autoFill', async () => {
-    const summary = await autoLinkMissing(null);
-    broadcastAutoLinked(summary, 'manual');
-    return summary;
+    // 手动点的这一次，结果直接走 invoke 的返回值回界面。
+    // 以前这里还顺手广播了一次 modlinks:auto，界面两边都接 → 同一句提示弹两遍。
+    return autoLinkMissing(null);
   });
 
   ipcMain.handle('mod:uninstall', async (event, folder: string) => {

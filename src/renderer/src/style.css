@@ -350,6 +350,21 @@ input[type='checkbox'] {
   border-bottom: 1px solid var(--line);
 }
 
+/* 版本号那颗按钮不参与压缩：文案一变长（比如「新版本 v0.3.1」），
+   flex 会把它挤到只剩几个字，看着像掉了半截 */
+.titlebar .topbar-upd {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* 有新版本时给按钮染铜色，替代原来借用的 .dot 类 ——
+   .dot 是 6px 的圆点样式，挂在按钮上会把整颗按钮压成一个小方块 */
+.titlebar .topbar-upd.upd-glow {
+  color: var(--brass);
+  border-color: color-mix(in srgb, var(--brass) 55%, transparent);
+  background: color-mix(in srgb, var(--brass) 12%, transparent);
+}
+
 .brand {
   display: flex;
   align-items: center;
@@ -721,6 +736,7 @@ input[type='checkbox'] {
 }
 
 .table {
+  position: relative;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -768,9 +784,9 @@ input[type='checkbox'] {
     padding: 0 10px;
   }
 
-  /* 表头仍然要给滚动条让位，否则窄屏下同样会错开 12px */
+  /* 窄档的右内边距跟行区保持一致（滚动条是浮动条，不占宽度） */
   .thead {
-    padding-right: calc(10px + var(--scroll-w));
+    padding-right: 10px;
   }
 
   .thead .col-author,
@@ -827,17 +843,51 @@ input[type='checkbox'] {
   color: var(--text-3);
   border-bottom: 1px solid var(--line);
   background: var(--panel-2);
-  /* 关键：表头不在滚动容器里，行那边被纵向滚动条吃掉 12px，
-     这里补同样宽的右内边距，两边的列起点才落在同一条竖线上 */
-  padding-right: calc(18px + var(--scroll-w));
+  /* 表头不在滚动容器里，而行区用的是浮动滚动条（不占宽度），
+     两边的右内边距只要一致，列起点就落在同一条竖线上 */
+  padding-right: 18px;
 }
 
 .tbody {
   flex: 1;
-  /* 常显纵向滚动条位（轨道是透明的，看不出来）：宽度恒定，表头才能按固定值对齐；
-     用 overflow-y:auto 的话，滚动条一出现一消失，列就跟着左右抖 */
+  /* 纵向滚动条改成自绘的浮动条（见 .tbody-sb）：原生条要占 12px 宽的槽，
+     选中 / 悬停行的底色就铺不满整行，右边缘会缺一块。
+     这里把原生条宽度归零，滚动能力不变，只是不再占位 */
   overflow-y: scroll;
-  overflow-x: auto;
+  /* 横向不滚：列宽由断点算好，正常缩放下一行正好铺满。反过来留着 auto 的话，
+     110% 这类缩放下会因亚像素取整多出 1px，底部就冒出一条几乎占满全宽的横条，
+     行底色又像「缺了一块」。断点已经保证内容放得下，这里直接裁掉即可 */
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+
+.tbody::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+/* 浮动滚动条：不占宽度，只在鼠标进入列表、滚动、或拖动时露出来，
+   停下 0.9 秒后自行淡出。位置和长度由 syncTableSb() 按 scrollTop 换算 */
+.tbody-sb {
+  position: absolute;
+  right: 3px;
+  width: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text-3) 60%, transparent);
+  opacity: 0;
+  transition: opacity 0.18s ease, background 0.12s ease;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.tbody-sb.on {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.tbody-sb.on:hover,
+.tbody-sb.dragging {
+  background: color-mix(in srgb, var(--text-2) 85%, transparent);
 }
 
 .trow {
@@ -2924,24 +2974,87 @@ input[type='checkbox'] {
 
 .toast {
   pointer-events: auto;
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 8px;
   max-width: 380px;
-  padding: 8px 10px 8px 12px;
+  padding: 8px 10px 9px 12px;
   border-radius: 7px;
   border: 1px solid var(--line);
   background: var(--elev);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   font-size: 12.5px;
   line-height: 1.55;
+  overflow: hidden;
   animation: toast-in 0.16s ease-out;
+}
+
+/* 消失进度条：贴在条子底边，走完就消失，和通知的实际寿命同源（都用 tt.life）。
+   鼠标停在条子上时连条带计时一起冻住，读长句不会被打断。
+   overflow: hidden 在这里是必须的 —— 圆角条子的底边上，进度条得被裁进圆角里 */
+.toast-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  transform-origin: left center;
+  background: var(--brass);
+  opacity: 0.85;
+  animation: toast-bar-shrink linear forwards;
+}
+
+.toast.ok .toast-bar {
+  background: var(--ok);
+}
+
+.toast.err .toast-bar {
+  background: var(--danger);
+}
+
+.toast.warn .toast-bar {
+  background: var(--warn);
+}
+
+.toast.info .toast-bar {
+  background: var(--info);
+}
+
+.toast:hover .toast-bar {
+  animation-play-state: paused;
+}
+
+@keyframes toast-bar-shrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* 关了动效就别留一根假装在走的线，计时照旧 */
+  .toast-bar {
+    display: none;
+  }
 }
 
 .toast-text {
   flex: 1;
   min-width: 0;
   word-break: break-word;
+}
+
+/* 通知里的关键字（模组名、依赖目录名）：铜色字 + 极淡底，眼睛能一扫就抓到。
+   只加粗的话在深色背景上和正文差别太小，加底色才真的跳出来 */
+.toast-hit {
+  padding: 0 2px;
+  border-radius: 3px;
+  color: var(--accent, #d9b26a);
+  background: rgba(217, 178, 106, 0.16);
+  font-weight: 600;
 }
 
 /* 状态图标：一个 16px 圆底 + 手写的符号，不引图标字体。
@@ -5268,6 +5381,178 @@ input[type='checkbox'] {
   color: var(--text-3);
 }
 
+/* ---------------- 顶栏通知中心 ----------------
+   条子会自己消失，但「刚才到底成没成功」过几秒就找不回来了。
+   铃铛上只挂未读数（静默时不给红点，避免长期挂着一个数字当装饰）。 */
+
+.notice-btn {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--panel-2);
+  color: var(--text-3);
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.notice-btn:hover,
+.notice-btn.hot {
+  color: var(--brass-2);
+  border-color: var(--brass);
+}
+
+.notice-badge {
+  position: absolute;
+  top: -5px;
+  right: -6px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--brass);
+  color: #14171a;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+}
+
+.notice-card {
+  width: 340px;
+  max-height: 420px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--elev);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.38);
+  font-size: 12.5px;
+  color: var(--text);
+  overflow: hidden;
+}
+
+.notice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.notice-title {
+  font-weight: 600;
+}
+
+.notice-clear {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 2px 8px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.notice-clear:hover:not(:disabled) {
+  border-color: var(--brass);
+  color: var(--brass-2);
+}
+
+.notice-clear:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.notice-empty {
+  padding: 22px 12px;
+  text-align: center;
+  color: var(--text-3);
+}
+
+.notice-list {
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.notice-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 12px;
+  border-left: 2px solid transparent;
+}
+
+.notice-row:hover {
+  background: var(--panel-2);
+}
+
+/* 类型只用左侧细边 + 小圆点表达，正文不染色：面板里一条条读下来，满屏彩字太吵 */
+.notice-row.ok {
+  border-left-color: var(--ok);
+}
+
+.notice-row.err {
+  border-left-color: var(--danger);
+}
+
+.notice-row.warn {
+  border-left-color: var(--warn);
+}
+
+.notice-row.info {
+  border-left-color: var(--info);
+}
+
+.notice-ic {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.notice-row.ok .notice-ic {
+  background: var(--ok);
+}
+
+.notice-row.err .notice-ic {
+  background: var(--danger);
+}
+
+.notice-row.warn .notice-ic {
+  background: var(--warn);
+}
+
+.notice-row.info .notice-ic {
+  background: var(--info);
+}
+
+.notice-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.notice-text {
+  word-break: break-word;
+  line-height: 1.5;
+}
+
+.notice-time {
+  color: var(--text-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---------------- 顶栏账号入口 ---------------- */
 
 .acct-btn {
@@ -5644,4 +5929,163 @@ input[type='checkbox'] {
 
 .flag .icon {
   display: block;
+}
+
+/* ---------- 更新日志 ----------
+ * 两处复用：关于页「发现新版本」的小结、以及完整日志弹窗。
+ * 条目按「新增 / 调整 / 修复」贴一枚小标签，颜色只用来分类，不抢正文的注意力。
+ */
+.clog-modal {
+  width: 640px;
+}
+
+.clog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.clog-ver {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 版本之间拉一条细线，比给每块加边框干净 */
+.clog-ver + .clog-ver {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.clog-ver-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.clog-ver-no {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.clog-ver.current .clog-ver-no {
+  color: var(--brass);
+}
+
+.clog-ver.draft .clog-ver-no {
+  color: var(--text-2);
+}
+
+.clog-ver-date {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.clog-tag {
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+}
+
+.clog-tag.cur {
+  color: var(--brass);
+  border-color: color-mix(in srgb, var(--brass) 40%, transparent);
+  background: color-mix(in srgb, var(--brass) 12%, transparent);
+}
+
+.clog-tag.draft {
+  color: var(--text-3);
+  border-color: var(--line);
+}
+
+.clog-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.clog-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+/* 标签固定宽度，条目正文起点才能对齐成一条竖线 */
+.clog-kind {
+  flex: 0 0 auto;
+  min-width: 40px;
+  text-align: center;
+  font-size: 10.5px;
+  line-height: 16px;
+  margin-top: 1px;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+}
+
+.clog-kind.add {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 42%, transparent);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+
+.clog-kind.tweak {
+  color: var(--info);
+  border-color: color-mix(in srgb, var(--info) 42%, transparent);
+  background: color-mix(in srgb, var(--info) 12%, transparent);
+}
+
+.clog-kind.fix {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 42%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+
+.clog-text {
+  min-width: 0;
+  word-break: break-word;
+}
+
+/* 关于页里那一块小结：跟设置行同高，右侧不再放按钮，入口放在文字下面 */
+.clog-preview {
+  align-items: flex-start;
+}
+
+.clog-preview .set-ic {
+  margin-top: 2px;
+}
+
+.clog-list.brief {
+  margin-top: 6px;
+}
+
+.clog-src {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.link-btn {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--brass);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.link-btn:hover {
+  color: var(--text-1);
 }

@@ -64,6 +64,7 @@ import { tLog } from './i18n/log';
 import Icon from './components/Icon.vue';
 import { AppBadge, AppButton, AppDialog, AppPanel, AppSwitch, AppTooltip } from './components/ui';
 import type { IconName } from './components/icons';
+import { changelogOf, changelogSorted, compareVersion, parseReleaseNotes, type ChangeItem, type ChangeKind, type ChangeVersion } from './data/changelog';
 const { t, te, locale } = useI18n();
 /**
  * 界面是不是中文。
@@ -992,20 +993,104 @@ interface ToastItem {
   text: string;
   /* ok 成功 / warn 需要留意 / err 失败 / info 中性说明（四个色调各自有图标） */
   type: 'ok' | 'warn' | 'err' | 'info';
+  /** 这条一共活多久（毫秒）：进度条时长和自动消失都按它算 */
+  life: number;
 }
 const toasts = ref<ToastItem[]>([]);
 let toastSeq = 0;
+/**
+ * 计时器单独放，不塞进响应式对象：
+ * 悬停/移开会反复改它，塞进去等于每次鼠标划过都触发一轮无关重渲染。
+ */
+const toastTimers = new Map<number, { timer: number; left: number; at: number }>();
+function armToast(id: number, ms: number): void {
+  toastTimers.set(id, { timer: window.setTimeout(() => dropToast(id), ms), left: ms, at: performance.now() });
+}
 function dropToast(id: number): void {
+  const rec = toastTimers.get(id);
+  if (rec) {
+    window.clearTimeout(rec.timer);
+    toastTimers.delete(id);
+  }
   toasts.value = toasts.value.filter((t) => t.id !== id);
+}
+/* 鼠标停在某条通知上：条子读着读着突然消失最烦，这时连计时带进度条一起冻住。
+   进度条是靠 CSS 的 :hover 暂停的，这里只负责把「还剩多久」算准 */
+function pauseToast(id: number): void {
+  const rec = toastTimers.get(id);
+  if (!rec) return;
+  window.clearTimeout(rec.timer);
+  rec.left = Math.max(0, rec.left - (performance.now() - rec.at));
+  rec.timer = 0;
+}
+function resumeToast(id: number): void {
+  const rec = toastTimers.get(id);
+  if (!rec || rec.timer) return;
+  if (rec.left <= 0) {
+    dropToast(id);
+    return;
+  }
+  rec.at = performance.now();
+  rec.timer = window.setTimeout(() => dropToast(id), rec.left);
+}
+/* ---------------- 通知中心 ----------------
+ * 通知条自己会消失，但「刚才到底成没成功」这种信息过了三秒就找不回来了。
+ * 标题栏留一个铃铛，按时间倒序列出本次运行的所有提示，关掉条子也还在。
+ */
+interface NoticeItem {
+  id: number;
+  text: string;
+  type: ToastItem['type'];
+  /** 弹出的时刻（毫秒时间戳），面板里按它排序和显示时间 */
+  at: number;
+  read: boolean;
+}
+const notices = ref<NoticeItem[]>([]);
+const noticesOpen = ref(false);
+const unreadCount = computed(() => notices.value.filter((n) => !n.read).length);
+function openNotices(show: boolean): void {
+  noticesOpen.value = show;
+  // 打开即视为已读，铃铛上的红点只提示「你又错过了几条」
+  if (show && unreadCount.value > 0) notices.value = notices.value.map((n) => ({ ...n, read: true }));
+}
+function clearNotices(): void {
+  notices.value = [];
+}
+function noticeTime(at: number): string {
+  const d = new Date(at);
+  const p = (n: number): string => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+/**
+ * 通知里的关键字高亮：调用方用 **关键字** 标出来，这里切成小段渲染。
+ * 长句里夹着模组名、依赖名时，光靠读一长串文字很难一眼挑出重点，
+ * 而全部加粗等于没加粗 —— 只标真正要用户去找的那几个词。
+ * 不用 v-html：模组名、目录名都是外部数据，拼 HTML 既不安全也没必要。
+ */
+function toastParts(text: string): { text: string; hit: boolean }[] {
+  const out: { text: string; hit: boolean }[] = [];
+  const re = /\*\*(.+?)\*\*/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) out.push({ text: text.slice(last, m.index), hit: false });
+    out.push({ text: m[1], hit: true });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last), hit: false });
+  return out.length > 0 ? out : [{ text, hit: false }];
 }
 function notify(text: string, type: 'ok' | 'warn' | 'err' | 'info' = 'ok', ms?: number): void {
   const id = ++toastSeq;
   // 提示语在调用点写的还是中文（一百多处，逐句改 key 得不偿失），
   // 英文环境在这里按词典整句翻一次；查不到就保持原样。
   const shown = tToast(text, locale.value);
-  toasts.value = [...toasts.value, { id, text: shown, type }].slice(-6);
   const life = ms ?? (type === 'err' ? 8000 : 3000);
-  window.setTimeout(() => dropToast(id), life);
+  // 同时最多留 6 条，超过就从最旧的丢；被挤掉的连计时器一起收走
+  for (const old of toasts.value.slice(0, Math.max(0, toasts.value.length - 5))) dropToast(old.id);
+  toasts.value = [...toasts.value, { id, text: shown, type, life }];
+  armToast(id, life);
+  notices.value = [{ id, text: shown, type, at: Date.now(), read: noticesOpen.value }, ...notices.value].slice(0, 200);
 }
 /* ---------------- 已安装页：筛选与排序 ----------------
  * 筛选和排序都在 `filtered` 这一处生效，列表和卡片共用同一份结果，
@@ -1268,6 +1353,74 @@ const filtered = computed(() => {
   return list;
 });
 const selectedMod = computed(() => mods.value.find((m) => m.folder === selected.value) ?? null);
+/* ---------------- 列表的浮动滚动条 ----------------
+ * 原生纵向滚动条要占 12px 宽的槽，行底色就铺不到最右边，选中 / 悬停时会缺一块。
+ * 这里把原生条宽度归零，自己画一根不占位置的浮动条：位置和长度按 scrollTop 换算，
+ * 鼠标进列表、滚动或拖动时露出来，停下 0.9 秒自己淡出。
+ */
+const tbodyEl = ref<HTMLElement | null>(null);
+const tableSb = ref({ show: false, on: false, dragging: false, top: 0, height: 0 });
+let sbIdleTimer = 0;
+let sbDragging = false;
+let sbDragStart = { y: 0, top: 0 };
+function tableSbMetrics(): { view: number; total: number; height: number; track: number } | null {
+  const el = tbodyEl.value;
+  if (!el) return null;
+  const view = el.clientHeight;
+  const total = el.scrollHeight;
+  if (view <= 0 || total <= view + 1) return null;
+  const height = Math.max(30, Math.round((view / total) * view));
+  return { view, total, height, track: view - height };
+}
+function syncTableSb(): void {
+  const el = tbodyEl.value;
+  const m = tableSbMetrics();
+  if (!el || !m) {
+    if (tableSb.value.show) tableSb.value = { show: false, on: false, dragging: false, top: 0, height: 0 };
+    return;
+  }
+  const progress = el.scrollTop / (m.total - m.view);
+  tableSb.value = {
+    ...tableSb.value,
+    show: true,
+    top: el.offsetTop + Math.round(progress * m.track),
+    height: m.height,
+  };
+}
+function pokeTableSb(): void {
+  syncTableSb();
+  if (!tableSb.value.show) return;
+  tableSb.value = { ...tableSb.value, on: true };
+  window.clearTimeout(sbIdleTimer);
+  sbIdleTimer = window.setTimeout(() => {
+    if (!sbDragging) tableSb.value = { ...tableSb.value, on: false };
+  }, 900);
+}
+function startSbDrag(event: PointerEvent): void {
+  const el = tbodyEl.value;
+  if (!el) return;
+  sbDragging = true;
+  tableSb.value = { ...tableSb.value, on: true, dragging: true };
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  sbDragStart = { y: event.clientY, top: el.scrollTop };
+  event.preventDefault();
+}
+function onSbDrag(event: PointerEvent): void {
+  if (!sbDragging) return;
+  const el = tbodyEl.value;
+  const m = tableSbMetrics();
+  if (!el || !m || m.track <= 0) return;
+  el.scrollTop = sbDragStart.top + ((event.clientY - sbDragStart.y) / m.track) * (m.total - m.view);
+  syncTableSb();
+}
+function endSbDrag(): void {
+  if (!sbDragging) return;
+  sbDragging = false;
+  tableSb.value = { ...tableSb.value, dragging: false };
+  pokeTableSb();
+}
+// 行数一变长度就得重算；窗口 / 面板 / 缩放引起的高度变化交给 ResizeObserver（见 onMounted）
+let sbResizeObserver: ResizeObserver | null = null;
 const orderMods = computed(() => entries.value.filter((e) => e.kind === 'mod'));
 const errorCount = computed(() => issues.value.filter((i) => i.level === 'error').length);
 /**
@@ -3845,6 +3998,44 @@ const sortPlan = ref<{
   ruleConstraints?: number;
   pinned?: string[];
 } | null>(null);
+/**
+ * 「不用动」的原因要说清是谁、缺什么。
+ * 只说「1 个模组声明了 3 条依赖但都没装」，用户既不知道是哪个模组，也不知道该去装什么。
+ */
+function sortIdleMessage(r: {
+  constraints?: number;
+  ruleConstraints?: number;
+  declared?: number;
+  declarers?: number;
+  missingBy?: { name: string; deps: string[] }[];
+}): string {
+  const constraints = r.constraints ?? 0;
+  if (constraints > 0) {
+    const rule = r.ruleConstraints ?? 0;
+    return rule > 0
+      ? t('order.idleSatisfiedRule', { n: constraints, r: rule })
+      : t('order.idleSatisfied', { n: constraints });
+  }
+  const declared = r.declared ?? 0;
+  if (declared > 0) {
+    const by = r.missingBy ?? [];
+    // 缺的依赖没装上，名字库里那点翻译对不上号（搜出来的可能是别的模组），原样给目录名更靠谱；
+    // 最多点 3 个模组，多的用「等 N 个」收尾，免得通知糊成一团
+    const shown = by
+      .slice(0, 3)
+      .map(
+        (x) =>
+          `**${zhNameOf(x.name) || x.name}**（${x.deps.map((d) => `**${d}**`).join('、')}）`,
+      );
+    const more = by.length > 3 ? ` ${t('order.namesMore', { n: by.length - 3 })}` : '';
+    return t('order.idleAllMissing', {
+      a: r.declarers ?? 0,
+      b: declared,
+      list: shown.join('；') + more,
+    });
+  }
+  return t('order.idleNoDecl');
+}
 async function openAutoSort(): Promise<void> {
   sortBusy.value = true;
   try {
@@ -3854,8 +4045,8 @@ async function openAutoSort(): Promise<void> {
       return;
     }
     if (!result.changed) {
-      // 「不用动」有三种完全不同的原因，文案由主进程分好；说明性文案留久一点，别没读完就消失
-      notify(result.message ?? '已经是合理顺序，不用动', 'ok', 4500);
+      // 「不用动」有三种完全不同的原因，文案按结构化的统计量在这里拼，说明性文案留久一点
+      notify(sortIdleMessage(result), 'ok', 6500);
       return;
     }
     sortPlan.value = {
@@ -5681,7 +5872,8 @@ const updateHint = computed(() => {
 async function onUpdateClick() {
   const s = updState.value;
   if (s.status === 'available') {
-    updState.value = await window.api.downloadUpdate().then((r) => r.state);
+    // 先让人看清这版改了什么，下载按钮放在更新日志弹窗里，别一按就闷头拉几百兆
+    openChangelog(s.version);
     return;
   }
   if (s.status === 'ready') {
@@ -5695,6 +5887,73 @@ async function onUpdateClick() {
   if (r.state.status === 'dev') notify('开发模式不检查更新，打包安装后才会生效');
   if (r.state.status === 'error') notify(r.state.message, 'err');
 }
+/* ---------- 更新日志 ----------
+ * 两个入口共用一份数据：顶栏发现新版本时点开的是「这一版」，关于页点开的是完整的按版本列表。
+ * 正文优先用 GitHub Release 里的说明（发版时就是人写给用户看的那几句），
+ * 拿不到再退回仓库里随包带的 CHANGELOG，保证离线也有东西看。
+ */
+const changelogOpen = ref(false);
+/** 打开时聚焦的版本号：新版本弹窗传具体版本，关于页传空表示「从头看」 */
+const changelogFocus = ref<string | null>(null);
+function kindLabel(kind: ChangeKind): string {
+  if (kind === 'add') return t('changelog.kindAdd');
+  if (kind === 'fix') return t('changelog.kindFix');
+  return t('changelog.kindTweak');
+}
+function itemText(item: ChangeItem): string {
+  return zhUi.value ? item.zh : item.en;
+}
+/** 打包进程序的版本列表：草稿排在最前，同时标出「当前版本」 */
+const changelogList = computed<{ entry: ChangeVersion; isCurrent: boolean }[]>(() =>
+  changelogSorted().map((entry) => ({ entry, isCurrent: compareVersion(entry.version, appVersion.value) === 0 })),
+);
+/** 新版本那一版的更新内容：Release 说明 → 随包日志 → 空 */
+const pendingNotes = computed<{ version: string; items: ChangeItem[]; fromRelease: boolean } | null>(() => {
+  const s = updState.value;
+  if (s.status !== 'available' && s.status !== 'ready') return null;
+  const fromRelease = s.status === 'available' ? parseReleaseNotes(s.notes) : [];
+  if (fromRelease.length > 0) return { version: s.version, items: fromRelease, fromRelease: true };
+  const local = changelogOf(s.version);
+  return { version: s.version, items: local?.items ?? [], fromRelease: false };
+});
+/** 关于页那一行的小结：只放前三条，剩下的让用户点进弹窗看 */
+const pendingNotesBrief = computed(() => (pendingNotes.value ? pendingNotes.value.items.slice(0, 3) : []));
+function openChangelog(version?: string): void {
+  changelogFocus.value = version ?? null;
+  changelogOpen.value = true;
+}
+function closeChangelog(): void {
+  changelogOpen.value = false;
+  changelogFocus.value = null;
+}
+/** 弹窗里的「下载更新」：先关掉弹窗，进度交给顶栏那颗按钮显示 */
+async function onUpdateDownload(): Promise<void> {
+  if (updState.value.status !== 'available') return;
+  closeChangelog();
+  updState.value = await window.api.downloadUpdate().then((r) => r.state);
+}
+async function onUpdateInstall(): Promise<void> {
+  if (updState.value.status !== 'ready') return;
+  await window.api.installUpdate();
+}
+/** 弹窗里的版本顺序：有聚焦版本就只看它，没有就列全部（当前版本高亮） */
+const changelogView = computed(() => {
+  const focus = changelogFocus.value;
+  if (!focus) return changelogList.value;
+  // 点的是「要装的那一版」时，正文用 Release 说明为准：作者刚写的那几句话最贴版本，
+  // 随包的日志可能是还没补的旧稿。没有 Release 说明就退回随包条目
+  const pending = pendingNotes.value;
+  if (pending && pending.items.length > 0 && compareVersion(pending.version, focus) === 0) {
+    return [
+      {
+        entry: { version: pending.version, date: changelogOf(pending.version)?.date ?? '', items: pending.items } as ChangeVersion,
+        isCurrent: false,
+      },
+    ];
+  }
+  const hit = changelogList.value.filter((v) => compareVersion(v.entry.version, focus) === 0);
+  return hit.length > 0 ? hit : changelogList.value;
+});
 /** 第一段：选包（可多选）+ 体检，把结果摊给用户看，不落盘 */
 async function startInstall() {
   const picked = await window.api.pickArchives();
@@ -5905,8 +6164,10 @@ onMounted(async () => {
     view.value = 'browse';
     notify('收到一条来自浏览器的下载请求');
   });
-  // 装完后台认领到 N 网编号了：刷新编号并提示一句，更新检查才有依据
+  // 装完后台认领到 N 网编号了：刷新编号并提示一句，更新检查才有依据。
+  // 手动点「补全 N 网链接」那次的结果由 invoke 的返回值负责，别在这里再接一遍
   offAutoLinked = window.api.onAutoLinked((payload) => {
+    if (payload.scope === 'manual') return;
     void onAutoLinkedRefresh(payload);
   });
   // 更新检查的进度：每问完一个模组推一次，顶栏和工具栏按钮都靠它显示「查到了第几个」
@@ -5931,6 +6192,18 @@ onMounted(async () => {
   // 引导自己的键：Esc 跳过、← → 翻页。挂在 window 上是因为遮罩层里没有可聚焦元素
   window.addEventListener('keydown', onTourKey);
   window.addEventListener('resize', onTourResize);
+  // 列表行数变化（筛选、搜索、装卸模组）也要重算；放在这里是为了让所有 computed 先就位
+  watch(
+    () => filtered.value.length,
+    () => void nextTick(syncTableSb),
+  );
+  // 列表高度会随详情面板开合、uiScale、窗口大小变化，浮动滚动条的长度得跟着重算
+  await nextTick();
+  syncTableSb();
+  if (tbodyEl.value && typeof ResizeObserver !== 'undefined') {
+    sbResizeObserver = new ResizeObserver(() => syncTableSb());
+    sbResizeObserver.observe(tbodyEl.value);
+  }
 });
 onUnmounted(() => {
   offNxm?.();
@@ -5948,6 +6221,9 @@ onUnmounted(() => {
   window.removeEventListener('keydown', onGlobalKey);
   window.removeEventListener('keydown', onTourKey);
   window.removeEventListener('resize', onTourResize);
+  sbResizeObserver?.disconnect();
+  sbResizeObserver = null;
+  window.clearTimeout(sbIdleTimer);
 });
 /* ---------------- 键盘快捷键 ----------------
  * 口径：
@@ -6061,6 +6337,12 @@ function onGlobalKey(event: KeyboardEvent): void {
     return;
   }
   if (key === 'Escape') {
+    // 更新日志是浮在最上层的，先关它
+    if (changelogOpen.value) {
+      closeChangelog();
+      event.preventDefault();
+      return;
+    }
     // 右键子菜单里正在输入新分类：先退掉输入框，别把整个菜单关了
     if (ctxNewTagEditing.value) {
       cancelCtxNewTag();
@@ -6216,10 +6498,50 @@ function onGlobalKey(event: KeyboardEvent): void {
         <span v-if="updateProgress?.label" class="task-detail">{{ updateProgress.label }}</span>
       </div>
       <!-- 搜索框已经挪进「已安装」页：它只筛已安装列表，挂在全局标题栏会让人以为能搜别的页 -->
-      <AppButton :class="{ dot: updateDot }" :title="updateHint" @click="onUpdateClick">
+      <AppButton class="topbar-upd" :class="{ 'upd-glow': updateDot }" :title="updateHint" @click="onUpdateClick">
         {{ updateLabel }}
       </AppButton>
       <AppButton :title="t('theme.switchTip', { name: themeLabel })" @click="toggleTheme">{{ themeLabel }}</AppButton>
+      <!-- 通知中心：条子自己会消失，这里留着本次运行的全部提示，错过的也能补看 -->
+      <n-popover
+        v-model:show="noticesOpen"
+        trigger="click"
+        placement="bottom-end"
+        :show-arrow="false"
+        :offset="12"
+        raw
+        @update:show="openNotices"
+      >
+        <template #trigger>
+          <button class="notice-btn" :class="{ hot: unreadCount > 0 }" :title="t('notice.title')">
+            <Icon name="bell" :size="14" />
+            <span v-if="unreadCount > 0" class="notice-badge">{{ unreadCount > 99 ? '99+' : unreadCount }}</span>
+          </button>
+        </template>
+        <div class="notice-card">
+          <div class="notice-head">
+            <span class="notice-title">{{ t('notice.title') }}</span>
+            <button class="notice-clear" :disabled="notices.length === 0" @click="clearNotices">
+              {{ t('notice.clear') }}
+            </button>
+          </div>
+          <div v-if="notices.length === 0" class="notice-empty">{{ t('notice.empty') }}</div>
+          <div v-else class="notice-list">
+            <div v-for="n in notices" :key="n.id" class="notice-row" :class="n.type">
+              <span class="notice-ic" aria-hidden="true"></span>
+              <div class="notice-body">
+                <span class="notice-text">
+                  <template v-for="(seg, si) in toastParts(n.text)" :key="si">
+                    <mark v-if="seg.hit" class="toast-hit">{{ seg.text }}</mark>
+                    <template v-else>{{ seg.text }}</template>
+                  </template>
+                </span>
+                <span class="notice-time">{{ noticeTime(n.at) }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </n-popover>
       <!-- 账号入口：和设置页「账号」页同一份数据。没填 Key 也留着按钮，否则新用户找不到入口 -->
       <n-popover
         v-model:show="acctOpen"
@@ -7560,6 +7882,34 @@ function onGlobalKey(event: KeyboardEvent): void {
                     </AppButton>
                   </div>
                 </div>
+                <!-- 有新版本就先摊开这一版改了什么：光一句「有新版本」没人敢点下载 -->
+                <div v-if="pendingNotes" class="set-row clog-preview">
+                  <span class="set-ic"><Icon name="scroll" :size="16" /></span>
+                  <div class="set-main">
+                    <div class="set-name">{{ t('changelog.newTitle', { v: pendingNotes.version }) }}</div>
+                    <ul v-if="pendingNotesBrief.length > 0" class="clog-list brief">
+                      <li v-for="(item, i) in pendingNotesBrief" :key="i">
+                        <span class="clog-kind" :class="item.kind">{{ kindLabel(item.kind) }}</span>
+                        <span class="clog-text">{{ itemText(item) }}</span>
+                      </li>
+                    </ul>
+                    <div v-else class="set-hint">{{ t('changelog.empty') }}</div>
+                    <div class="clog-src">
+                      {{ pendingNotes.fromRelease ? t('changelog.fromRelease') : t('changelog.fromLocal') }}
+                      <button class="link-btn" @click="openChangelog(pendingNotes.version)">{{ t('changelog.viewAll') }}</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="set-row">
+                  <span class="set-ic"><Icon name="scroll" :size="16" /></span>
+                  <div class="set-main">
+                    <div class="set-name">{{ t('settings.rows.changelog') }}</div>
+                    <div class="set-hint">{{ t('settings.rows.changelogHint', { v: appVersion }) }}</div>
+                  </div>
+                  <div class="set-ctl">
+                    <AppButton @click="openChangelog()">{{ t('settings.rows.changelogView') }}</AppButton>
+                  </div>
+                </div>
               </div>
               <div class="set-group">{{ t('settings.group.data') }}</div>
               <div class="set-block">
@@ -7912,7 +8262,12 @@ function onGlobalKey(event: KeyboardEvent): void {
                   </div>
                   <div>{{ t('installed.colActions') }}</div>
                 </div>
-                <div class="tbody">
+                <div
+                  ref="tbodyEl"
+                  class="tbody"
+                  @scroll="pokeTableSb"
+                  @mouseenter="pokeTableSb"
+                >
                   <div
                     v-for="mod in filtered"
                     :key="mod.folder"
@@ -8038,6 +8393,17 @@ function onGlobalKey(event: KeyboardEvent): void {
                     <div class="hint">{{ mods.length === 0 ? t('installed.noMods') : t('installed.noMatch') }}</div>
                   </div>
                 </div>
+                <!-- 自绘浮动滚动条：不占宽度，所以行底色能一直铺到右边 -->
+                <div
+                  v-show="tableSb.show"
+                  class="tbody-sb"
+                  :class="{ on: tableSb.on, dragging: tableSb.dragging }"
+                  :style="{ top: tableSb.top + 'px', height: tableSb.height + 'px' }"
+                  @pointerdown="startSbDrag"
+                  @pointermove="onSbDrag"
+                  @pointerup="endSbDrag"
+                  @pointercancel="endSbDrag"
+                ></div>
               </div>
               <div v-else class="cards">
                 <div
@@ -8537,6 +8903,52 @@ function onGlobalKey(event: KeyboardEvent): void {
             <AppButton @click="closeMoveTo">{{ t('modals.cancel') }}</AppButton>
           </template>
         </AppDialog>
+        <div v-if="changelogOpen" class="modal-mask" @click.self="closeChangelog">
+          <div class="modal clog-modal">
+            <div class="modal-head">
+              <div>
+                <div class="modal-title">{{ t('changelog.title') }}</div>
+                <div class="modal-sub">
+                  {{ changelogFocus ? t('changelog.subNew', { v: changelogFocus }) : t('changelog.sub', { v: appVersion }) }}
+                </div>
+              </div>
+              <div class="spacer"></div>
+              <AppButton @click="closeChangelog">{{ t('modals.close') }}</AppButton>
+            </div>
+            <div class="modal-body clog-body">
+              <div
+                v-for="row in changelogView"
+                :key="row.entry.version"
+                class="clog-ver"
+                :class="{ current: row.isCurrent, draft: row.entry.draft }"
+              >
+                <div class="clog-ver-head">
+                  <span class="clog-ver-no mono">v{{ row.entry.version }}</span>
+                  <span v-if="row.entry.date" class="clog-ver-date mono">{{ row.entry.date }}</span>
+                  <span v-if="row.entry.draft" class="clog-tag draft">{{ t('changelog.draft') }}</span>
+                  <span v-else-if="row.isCurrent" class="clog-tag cur">{{ t('changelog.current') }}</span>
+                </div>
+                <ul v-if="row.entry.items.length > 0" class="clog-list">
+                  <li v-for="(item, i) in row.entry.items" :key="i">
+                    <span class="clog-kind" :class="item.kind">{{ kindLabel(item.kind) }}</span>
+                    <span class="clog-text">{{ itemText(item) }}</span>
+                  </li>
+                </ul>
+                <div v-else class="hint">{{ t('changelog.empty') }}</div>
+              </div>
+            </div>
+            <div class="modal-foot">
+              <AppButton size="md" @click="closeChangelog">{{ t('modals.close') }}</AppButton>
+              <div class="spacer"></div>
+              <AppButton v-if="updState.status === 'available'" size="md" variant="primary" @click="onUpdateDownload">
+                {{ t('changelog.download') }}
+              </AppButton>
+              <AppButton v-else-if="updState.status === 'ready'" size="md" variant="primary" @click="onUpdateInstall">
+                {{ t('changelog.restart') }}
+              </AppButton>
+            </div>
+          </div>
+        </div>
         <div v-if="linkEditFor" class="modal-mask" @click.self="closeLinkEdit">
           <div class="modal">
             <div class="modal-head">
@@ -9133,11 +9545,25 @@ function onGlobalKey(event: KeyboardEvent): void {
         </div>
         <!-- 右下角通知栈：不挡详情面板的操作区（操作已收进「⋯」下拉与右键），也不互相顶掉 -->
         <div class="toasts" :class="[{ 'avoid-detail': view === 'installed' && selectedMod }, 'pos-' + currentToastPos]">
-          <div v-for="tt in toasts" :key="tt.id" class="toast" :class="tt.type">
+          <div
+            v-for="tt in toasts"
+            :key="tt.id"
+            class="toast"
+            :class="tt.type"
+            @mouseenter="pauseToast(tt.id)"
+            @mouseleave="resumeToast(tt.id)"
+          >
             <!-- 状态图标由 CSS 按类型画（勾 / 叹号 / 叉 / i），跟提示色一起表达成功或失败 -->
             <span class="toast-ic" aria-hidden="true"></span>
-            <span class="toast-text">{{ tt.text }}</span>
+            <span class="toast-text">
+              <template v-for="(seg, si) in toastParts(tt.text)" :key="si">
+                <mark v-if="seg.hit" class="toast-hit">{{ seg.text }}</mark>
+                <template v-else>{{ seg.text }}</template>
+              </template>
+            </span>
             <button class="toast-x" :title="t('modals.closeToast')" @click="dropToast(tt.id)">×</button>
+            <!-- 消失进度条：走完这条就没了，悬停时暂停 -->
+            <i class="toast-bar" :style="{ animationDuration: tt.life + 'ms' }" aria-hidden="true"></i>
           </div>
         </div>
         <!-- 行右键菜单：把「打开文件夹 / 打开 N 网 / 复制目录名 / 挪位置 / 卸载」这些

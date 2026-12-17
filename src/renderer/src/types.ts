@@ -468,6 +468,8 @@ export interface ForgeApi {
     moves?: { name: string; from: number; to: number }[];
     cycles?: string[];
     missing?: string[];
+    /** 谁缺了哪几个前置：缺的依赖按模组归档，通知里要能落到名字 */
+    missingBy?: { name: string; deps: string[] }[];
     /** 真正参与排序的约束条数 / 作者声明的总条数 / 声明了依赖的模组数 */
     constraints?: number;
     declared?: number;
