@@ -110,3 +110,26 @@ export function parseSteamAppId(raw: string | null): string | null {
 export function steamLaunchUrl(appId: string): string {
   return `steam://rungameid/${appId}`;
 }
+
+/**
+ * 「跳过启动器」时自己给 Darktide.exe 带的参数。
+ *
+ * 暗潮的启动器本身只是把这几项转给游戏：bundle 目录、ini 位置、两个后端地址。
+ * 直接起 exe 并补上同样的参数，就等于跳过那一步（社区一直这么绕，等价于在 Steam
+ * 启动选项里写 `<game>/binaries/Darktide.exe --bundle-dir ../bundle ...`）。
+ *
+ * 三条约束：
+ * - `../bundle` 是相对路径，spawn 时工作目录必须是 binaries，否则游戏找不到资源；
+ * - 不碰任何文件、不改 Steam 配置，Steam 客户端仍要在运行（在线服务要它）；
+ * - 游戏大版本更新后参数可能变，失效就让用户取消这个勾、走普通启动。
+ */
+export const SKIP_LAUNCHER_ARGS = [
+  '--bundle-dir',
+  '../bundle',
+  '--ini',
+  'settings',
+  '--backend-auth-service-url',
+  'https://bsp-auth-prod.atoma.cloud',
+  '--backend-title-service-url',
+  'https://bsp-td-prod.atoma.cloud',
+];

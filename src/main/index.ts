@@ -89,7 +89,14 @@ import { modIdFromHomepage, modPageUrl, parseModIdInput } from '../core/nexusLin
 import { applyOverride, isEmptyOverride, normalizeOverride, OVERRIDE_FIELDS, type ModOverride } from '../core/overrides.ts';
 import { parseModDatabase, type ModDbEntry } from '../core/modDb.ts';
 import { mergeNetDetail, netDetailFromNexus, netDetailUsable, type ModNetDetail } from '../core/netDetail.ts';
-import { dtkitPatchArgs, parseSteamAppId, PATCH_TOOL_CANDIDATES, planModToggle, steamLaunchUrl } from '../core/gamePatch.ts';
+import {
+  dtkitPatchArgs,
+  parseSteamAppId,
+  PATCH_TOOL_CANDIDATES,
+  planModToggle,
+  SKIP_LAUNCHER_ARGS,
+  steamLaunchUrl,
+} from '../core/gamePatch.ts';
 import type { InstalledMod } from '../core/types.ts';
 import { cacheKey, splitForTranslate, translateCached, translateText } from '../core/youdao.ts';
 import type { TranslateCache } from '../core/youdao.ts';
@@ -132,6 +139,11 @@ interface Settings {
   trayOnClose: boolean;
   /** 开机自启。开发模式下写的是 electron.exe，只有打包版真正有意义 */
   autoLaunch: boolean;
+  /**
+   * 跳过游戏启动器：勾上后「启动游戏」直接起 binaries/Darktide.exe 并带上启动器
+   * 本该转给游戏的那几个参数，少点一次「开始」。不修改任何游戏文件。
+   */
+  skipLauncher: boolean;
   /** 通知气泡从哪个角出现：br 右下（默认）/ bl 左下 / tr 右上 / tl 左上 */
   toastPos: 'br' | 'bl' | 'tr' | 'tl';
   /** 启动时回到上次停留的页面；关掉就固定从「已安装」进入 */
@@ -184,6 +196,8 @@ const DEFAULT_SETTINGS: Settings = {
   translate: { appKey: '', appSecret: '', enabled: true, names: true, engine: 'offline' },
   trayOnClose: false,
   autoLaunch: false,
+  // 默认走启动器：直启 exe 要多带一串参数，游戏更新后可能失效，想省这一步自己勾
+  skipLauncher: false,
   // 通知沿用以前的右下角；想换位置在设置里点四角示意图
   toastPos: 'br',
   // 默认不恢复上次页面：装完模组顺手点到设置页，下次开机不该直接落在设置上
@@ -347,6 +361,8 @@ async function loadSettings(): Promise<Settings> {
       },
       trayOnClose: parsed.trayOnClose === true,
       autoLaunch: parsed.autoLaunch === true,
+      // 老配置没有这一项：按「走启动器」处理，勾过才直启 exe
+      skipLauncher: parsed.skipLauncher === true,
       // 老配置里没有这一项：按「不自动查」处理，想开在设置里打开
       checkUpdateOnStart: parsed.checkUpdateOnStart === true,
       toastPos: ['br', 'bl', 'tr', 'tl'].includes(parsed.toastPos as string)
@@ -1506,16 +1522,42 @@ function registerIpc(): void {
    * 拿不到 Steam 编号或者 Steam 没装时才直接跑 binaries/Darktide.exe。
    */
   ipcMain.handle('game:launch', async () => {
-    const { gamePath } = await loadSettings();
-    if (!gamePath) return { ok: false, message: '还没有设置游戏目录' };
+    const { gamePath, skipLauncher } = await loadSettings();
+    if (!gamePath) return { ok: false, message: tm('还没有设置游戏目录', 'No game folder set yet') };
 
     const exe = join(gamePath, 'binaries', 'Darktide.exe');
     const probe = await probeGame(gamePath);
     if (await gameRunning()) {
-      return { ok: false, message: '游戏已经在运行了', probe };
+      return { ok: false, message: tm('游戏已经在运行了', 'The game is already running'), probe };
     }
     if (!existsSync(exe)) {
-      return { ok: false, message: '找不到 binaries/Darktide.exe，确认游戏目录选的是根目录', probe };
+      return {
+        ok: false,
+        message: tm(
+          '找不到 binaries/Darktide.exe，确认游戏目录选的是根目录',
+          'binaries/Darktide.exe not found — make sure the game folder is the install root',
+        ),
+        probe,
+      };
+    }
+
+    /*
+     * 跳过启动器：不走 Steam 链接，自己起 exe 并把启动器那份参数补齐。
+     * 只影响本工具这个按钮，不改游戏文件、不改 Steam 配置；Steam 客户端仍要在运行，
+     * 游戏在线服务靠它。起不来就往下走，照旧用 Steam 链接兜底。
+     */
+    if (skipLauncher) {
+      const binariesDir = join(gamePath, 'binaries');
+      try {
+        const child = spawn(exe, SKIP_LAUNCHER_ARGS, { cwd: binariesDir, detached: true, stdio: 'ignore' });
+        // spawn 失败不抛异常，走 error 事件；界面上这时已经提示「已启动」，只能记日志留线索
+        child.on('error', (err) => logWarn('直启 Darktide.exe 失败', { message: err.message }));
+        child.unref();
+        logInfo('启动游戏（跳过启动器）', { exe, argCount: SKIP_LAUNCHER_ARGS.length, patched: probe.hasBundlePatch });
+        return { ok: true, via: 'exe', skippedLauncher: true, probe };
+      } catch (err) {
+        logWarn('跳过启动器失败，改用 Steam 链接', { message: (err as Error).message });
+      }
     }
 
     const appIdText = await readFile(join(gamePath, 'binaries', 'steam_appid.txt'), 'utf8').catch(() => null);
@@ -1537,7 +1579,7 @@ function registerIpc(): void {
       logInfo('启动游戏（直启 exe）', { exe, patched: probe.hasBundlePatch });
       return { ok: true, via: 'exe', probe };
     } catch (err) {
-      return { ok: false, message: `启动失败：${(err as Error).message}`, probe };
+      return { ok: false, message: tm(`启动失败：${(err as Error).message}`, `Launch failed: ${(err as Error).message}`), probe };
     }
   });
 
@@ -3772,6 +3814,7 @@ function applyZoom(scale: number): void {
         restoreLastView?: boolean;
         onboarded?: boolean;
         language?: Settings['language'];
+        skipLauncher?: boolean;
       },
     ) => {
       const current = await loadSettings();
@@ -3787,6 +3830,7 @@ function applyZoom(scale: number): void {
         language: ['auto', 'zh', 'en'].includes(patch?.language as string)
           ? (patch.language as Settings['language'])
           : (current.language ?? 'auto'),
+        skipLauncher: typeof patch?.skipLauncher === 'boolean' ? patch.skipLauncher : current.skipLauncher === true,
       };
       await saveSettings(next);
       // 语言切换要立刻影响托盘菜单和之后弹出的确认框，所以这里同步一次

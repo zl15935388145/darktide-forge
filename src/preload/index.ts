@@ -100,6 +100,8 @@ const api = {
     restoreLastView?: boolean;
     onboarded?: boolean;
     language?: 'auto' | 'zh' | 'en';
+    /** 跳过游戏启动器：勾上后「启动游戏」直接起 binaries/Darktide.exe */
+    skipLauncher?: boolean;
   }) => ipcRenderer.invoke('settings:setPrefs', patch),
   /** 磁盘容量（设置页画占用条用） */
   diskUsage: () => ipcRenderer.invoke('system:diskUsage'),

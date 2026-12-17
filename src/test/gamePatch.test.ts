@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dtkitPatchArgs, parseSteamAppId, PATCH_TOOL_CANDIDATES, planModToggle, steamLaunchUrl } from '../core/gamePatch.ts';
+import { dtkitPatchArgs, parseSteamAppId, PATCH_TOOL_CANDIDATES, planModToggle, SKIP_LAUNCHER_ARGS, steamLaunchUrl } from '../core/gamePatch.ts';
 import type { ModToggleInput } from '../core/gamePatch.ts';
 
 const base: ModToggleInput = {
@@ -83,4 +83,21 @@ test('启动链接与工具候选路径', () => {
   assert.equal(steamLaunchUrl('1361210'), 'steam://rungameid/1361210');
   assert.equal(PATCH_TOOL_CANDIDATES[0], 'tools/dtkit-patch.exe');
   assert.ok(PATCH_TOOL_CANDIDATES.includes('tools/dtkit-patch'), '有的安装没有 .exe 后缀');
+});
+
+test('跳过启动器：参数成对出现，bundle 用相对路径（靠 cwd=binaries 兜住）', () => {
+  // 参数逐项成对，少一个值游戏就会把下一项当值吞掉
+  assert.equal(SKIP_LAUNCHER_ARGS.length % 2, 0);
+  const pairs = new Map<string, string>();
+  for (let i = 0; i < SKIP_LAUNCHER_ARGS.length; i += 2) {
+    pairs.set(SKIP_LAUNCHER_ARGS[i], SKIP_LAUNCHER_ARGS[i + 1]);
+  }
+  assert.equal(pairs.get('--bundle-dir'), '../bundle', '相对路径，不能写成绝对路径');
+  assert.equal(pairs.get('--ini'), 'settings');
+  assert.ok(
+    pairs.get('--backend-auth-service-url')?.startsWith('https://'),
+    '两个后端地址必须显式给，不然进不去在线服务',
+  );
+  assert.ok(pairs.get('--backend-title-service-url')?.startsWith('https://'));
+  assert.ok(SKIP_LAUNCHER_ARGS.every((arg) => arg.length > 0), '不允许有空串');
 });

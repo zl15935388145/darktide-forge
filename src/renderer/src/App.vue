@@ -2441,6 +2441,35 @@ async function chooseGameDir() {
 
 const modSwitchBusy = ref(false);
 const launchBusy = ref(false);
+const skipLauncherBusy = ref(false);
+
+/** 启动按钮的说明跟着「跳过启动器」和补丁状态一起变，别让两句话互相打架 */
+const launchTip = computed(() => {
+  const skip = Boolean(settings.value?.skipLauncher);
+  if (modsOn.value) return t(skip ? 'installed.launchOnTipSkip' : 'installed.launchOnTip');
+  return t(skip ? 'installed.launchOffTipSkip' : 'installed.launchOffTip');
+});
+
+/** 勾选/取消「跳过启动器」：只是把偏好写进本机配置，不动游戏目录 */
+async function setSkipLauncher(next: boolean): Promise<void> {
+  if (skipLauncherBusy.value) return;
+  // label 点击和 checkbox 键盘触发可能同时打到，值没变就直接忽略，别来回写盘
+  if (next === Boolean(settings.value?.skipLauncher)) return;
+  skipLauncherBusy.value = true;
+  try {
+    const result = await window.api.setPrefs({ skipLauncher: next });
+    if (!result.ok) {
+      notify(t('settings.saveFailed'), 'err', 6000);
+      return;
+    }
+    if (result.settings) settings.value = result.settings;
+    notify(t(next ? 'installed.skipLauncherOn' : 'installed.skipLauncherOff'), 'ok', 3600);
+  } catch (err) {
+    notify(`${t('settings.saveFailed')}：${(err as Error).message}`, 'err', 6000);
+  } finally {
+    skipLauncherBusy.value = false;
+  }
+}
 
 /** 没探测到就当关着：宁可在界面上显得没启用，也不假装模组已生效 */
 const modsOn = computed(() => Boolean(probe.value?.hasBundlePatch));
@@ -2482,18 +2511,14 @@ async function launchGame(): Promise<void> {
     const result = await window.api.launchGame();
     if (result.probe) probe.value = result.probe;
     if (!result.ok) {
-      notify(result.message ?? '启动失败', 'err', 7000);
+      notify(result.message ?? t('installed.launchFailed'), 'err', 7000);
       return;
     }
     // 没打补丁还点了启动，要说清楚：这次进去是原版，不是 mod 出问题了
     if (probe.value && !probe.value.hasBundlePatch) {
-      notify('已启动游戏，但没打补丁 —— 这一局是原版，模组不会加载', 'warn', 7000);
+      notify(t('installed.launchNoPatch'), 'warn', 7000);
     } else {
-      notify(
-        result.via === 'steam' ? '已交给 Steam 启动，模组生效中' : '游戏已启动，模组生效中',
-        'ok',
-        4500,
-      );
+      notify(t(result.via === 'steam' ? 'installed.launchOkSteam' : 'installed.launchOk'), 'ok', 4500);
     }
   } catch (err) {
     notify(`启动失败：${(err as Error).message}`, 'err');
@@ -7655,11 +7680,26 @@ function onGlobalKey(event: KeyboardEvent): void {
               <n-button
                 type="primary"
                 :disabled="!settings?.gamePath || launchBusy"
-                :title="modsOn ? t('installed.launchOnTip') : t('installed.launchOffTip')"
+                :title="launchTip"
                 @click="launchGame"
               >
                 {{ launchBusy ? t('installed.launching') : '▶ ' + t('installed.launch') }}
               </n-button>
+              <!-- 跳过启动器：只影响这个按钮的启动方式，不改游戏文件，所以放在按钮旁边随手可切 -->
+              <label
+                class="skip-launcher"
+                :class="{ on: Boolean(settings?.skipLauncher) }"
+                :title="t('installed.skipLauncherTip')"
+                @click.prevent="setSkipLauncher(!settings?.skipLauncher)"
+              >
+                <n-checkbox
+                  size="small"
+                  :checked="Boolean(settings?.skipLauncher)"
+                  :disabled="!settings?.gamePath || skipLauncherBusy"
+                  @update:checked="setSkipLauncher"
+                />
+                <span class="skip-launcher-text">{{ t('installed.skipLauncher') }}</span>
+              </label>
             </div>
           </div>
 

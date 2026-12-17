@@ -114,6 +114,8 @@ export interface Settings {
   trayOnClose: boolean;
   /** 开机自启（仅打包版真正生效） */
   autoLaunch: boolean;
+  /** 跳过游戏启动器：勾上后启动按钮直接起 exe；不改游戏本体 */
+  skipLauncher: boolean;
   /** 通知气泡从哪个角出现：br 右下（默认）/ bl 左下 / tr 右上 / tl 左上 */
   toastPos: 'br' | 'bl' | 'tr' | 'tl';
   /** 启动时回到上次停留的页面；关掉就固定从「已安装」进入 */
@@ -431,7 +433,7 @@ export interface ForgeApi {
     probe?: GameProbe;
   }>;
   /** 启动游戏：优先走 Steam，失败时直启 binaries/Darktide.exe */
-  launchGame(): Promise<{ ok: boolean; message?: string; via?: 'steam' | 'exe'; appId?: string; probe?: GameProbe }>;
+  launchGame(): Promise<{ ok: boolean; message?: string; via?: 'steam' | 'exe'; skippedLauncher?: boolean; appId?: string; probe?: GameProbe }>;
   scanMods(): Promise<ScanResult>;
   readOrder(): Promise<{ text: string; entries: OrderEntry[] } | null>;
   setEnabled(name: string, enabled: boolean): Promise<{ ok: boolean; message?: string }>;
@@ -515,6 +517,7 @@ export interface ForgeApi {
     restoreLastView?: boolean;
     onboarded?: boolean;
     language?: Settings['language'];
+    skipLauncher?: boolean;
   }): Promise<{
     ok: boolean;
     settings?: Settings;
