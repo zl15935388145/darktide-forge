@@ -537,7 +537,7 @@ export function checkOrder(
   for (const m of mods) {
     const key = m.name.toLowerCase();
     if (seen.has(key)) {
-      issues.push({ level: 'error', code: 'duplicate', name: m.name, line: m.line, message: `${m.name} 重复出现在第 ${seen.get(key)} 行和第 ${m.line} 行` });
+      issues.push({ level: 'error', code: 'duplicate', name: m.name, line: m.line, firstLine: seen.get(key), message: `${m.name} 重复出现在第 ${seen.get(key)} 行和第 ${m.line} 行` });
     } else {
       seen.set(key, m.line);
     }

@@ -3371,8 +3371,11 @@ function registerIpc(): void {
      */
     const unlinked: string[] = [];
     const overrides = await loadModOverrides();
+    // 与自动关联保持一致：dmf / base 不是用户装的模组，不能算进「没链接、查不了」
+    const coreFolders = new Set(['dmf', 'base']);
     for (const folder of names) {
       if (folder.startsWith('.')) continue;
+      if (coreFolders.has(folder.toLowerCase())) continue;
       const modDir = join(dir, folder);
       /**
        * mods 目录里同时还躺着 mod_load_order.txt / .bak 这类文件（DML 就放在这儿）。

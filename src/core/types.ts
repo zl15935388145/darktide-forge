@@ -92,6 +92,8 @@ export interface OrderIssue {
   /** 涉及的模组目录名，界面用它定位到具体行 */
   name: string;
   line?: number;
+  /** duplicate 时那条重复项最早出现的行号，界面按语言重拼文案用 */
+  firstLine?: number;
   /** order-violation 时指向那个该排在前面的依赖，界面的「上移依赖」按钮要用它 */
   dep?: string;
 }

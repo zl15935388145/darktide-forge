@@ -59,6 +59,8 @@ export interface OrderIssue {
   message: string;
   name: string;
   line?: number;
+  /** duplicate 时那条重复项最早出现的行号，界面上按语言重拼文案用 */
+  firstLine?: number;
   /** order-violation 时指向那个该排在前面的依赖，用来算「挪到谁后面」 */
   dep?: string;
 }

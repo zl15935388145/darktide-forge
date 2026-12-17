@@ -463,9 +463,9 @@ const modalOpen = computed(() => planning.value || pending.value.length > 0);
 const allChosen = computed(() => pending.value.filter((p) => p.canInstall).every((p) => p.chosen));
 
 function badgeText(item: InstallPreview): string {
-  if (item.kind === 'modLoader') return '装到游戏目录';
-  if (!item.canInstall) return '不可安装';
-  return item.targetExists ? '覆盖安装' : '可安装';
+  if (item.kind === 'modLoader') return t('installed.tagLoader');
+  if (!item.canInstall) return t('installed.tagUninstallable');
+  return item.targetExists ? t('installed.tagOverwrite') : t('installed.tagInstallable');
 }
 
 function badgeClass(item: InstallPreview): string {
@@ -492,7 +492,11 @@ async function installModLoader(item: PendingItem): Promise<void> {
     }
     loaderResult.value = r;
     notify(
-      `✅ ${r.name} 已装到游戏根目录：写入 ${r.written ?? 0} 个文件${r.replaced ? `，覆盖 ${r.replaced} 个（旧的已进回收站）` : ''}`,
+      t('installed.okRoot', {
+        name: r.name,
+        n: r.written ?? 0,
+        extra: r.replaced ? t('installed.okRootOver', { n: r.replaced }) : '',
+      }),
       'ok',
       6500,
     );
@@ -601,7 +605,7 @@ async function loadQuota(): Promise<void> {
   try {
     const result = await window.api.nexusQuota();
     if (!result.ok) {
-      quotaError.value = result.message ?? '拿不到配额';
+      quotaError.value = result.message ?? t('installed.errQuota');
       return;
     }
     quota.value = result.quota ?? null;
@@ -626,7 +630,12 @@ async function saveKey() {
       notify(result.message ?? '校验失败', 'err');
       return;
     }
-    notify(`已连接：${result.user?.name}（${result.user?.isPremium ? '高级会员' : '免费账号'}）`);
+    notify(
+      t('installed.connectedAs', {
+        name: result.user?.name,
+        tier: result.user?.isPremium ? t('installed.tierPremium') : t('installed.tierFree'),
+      }),
+    );
     keyInput.value = '';
     await loadNexusStatus();
     await loadMods();
@@ -647,7 +656,7 @@ async function loadMods() {
       count: browseCount,
     });
     if (!result.ok) {
-      browseError.value = result.message ?? '拉取失败';
+      browseError.value = result.message ?? t('installed.errBrowse');
       browseList.value = [];
       browseTotal.value = 0;
       return;
@@ -766,11 +775,11 @@ async function openFileMenu(mod: NexusMod) {
     const result = await window.api.nexusFiles(mod.id);
     if (menuMod.value?.id !== mod.id) return; // 用户已经点去别的卡片了
     if (!result.ok) {
-      menuError.value = result.message ?? '拉取版本列表失败';
+      menuError.value = result.message ?? t('installed.errVersionList');
       return;
     }
     menuFiles.value = result.files ?? [];
-    if (menuFiles.value.length === 0) menuError.value = '这个模组没有可下载的文件';
+    if (menuFiles.value.length === 0) menuError.value = t('installed.errNoFiles');
   } catch (err) {
     menuError.value = (err as Error).message;
   } finally {
@@ -1004,7 +1013,7 @@ watch([modFilter, modAuthor, sortKey, sortDir], () => {
 /** 作者列里显示「—」的那种，筛选时归到「未标注」，不然它是一堆空字符串没人能选 */
 function authorOf(mod: InstalledMod): string {
   const raw = (mod.author ?? '').trim();
-  return raw === '' || raw === '—' ? '未标注' : raw;
+  return raw === '' || raw === '—' ? t('installed.authorUnmarked') : raw;
 }
 
 const authorOptions = computed(() => {
@@ -1298,7 +1307,7 @@ function updateOf(folder: string): ModUpdateRow | null {
  */
 function updateChip(mod: InstalledMod): string {
   const row = updateOf(mod.folder);
-  if (!row?.latest || row.latest === mod.version) return '↑ 新版';
+  if (!row?.latest || row.latest === mod.version) return t('installed.updateChipNew');
   return `↑ ${row.latest}`;
 }
 
@@ -1315,9 +1324,9 @@ const updateAgo = computed(() => {
   const at = updateCheckedAt.value;
   if (!at) return '';
   const minutes = Math.floor((Date.now() - at) / 60000);
-  if (minutes < 1) return '刚刚查过';
-  if (minutes < 60) return `${minutes} 分钟前查过`;
-  return `${Math.floor(minutes / 60)} 小时前查过`;
+  if (minutes < 1) return t('installed.checkedJustNow');
+  if (minutes < 60) return t('installed.checkedMinAgo', { n: minutes });
+  return t('installed.checkedHourAgo', { n: Math.floor(minutes / 60) });
 });
 
 /**
@@ -1404,25 +1413,22 @@ async function checkUpdates(silent = false, folders?: string[]): Promise<void> {
     const fresh = partial ? rows.filter((row) => row.kind === 'update').length : count;
     // 前缀随语言变：英文是「3 selected, 」「38 checked: 」，中文保持原句读起来才顺
     const scope = partial
-      ? locale.value === 'zh'
-        ? `选中的 ${checked} 个里，`
-        : `${checked} selected, `
-      : locale.value === 'zh'
-        ? `已查 ${checked} 个，`
-        : `${checked} checked: `;
+      ? t('installed.scopeSelected', { n: checked })
+      : t('installed.scopeChecked', { n: checked });
     // 检查跑了一两秒，用户可能正看着顶栏的进度；结果多留 2 秒，别刚回神就没了
-    if (fresh > 0) notify(`${scope}${fresh} 个有新版本`, 'ok', 5000);
+    if (fresh > 0) notify(t('installed.updNewFound', { scope, n: fresh }), 'ok', 5000);
     else if (skipped > 0) {
       /**
        * 点名到具体几个模组：只说「另有 2 个查不了」的话，表格里那两行和「还没查过」
        * 长得一模一样（都是「—」），用户只能自己一个个点开猜。
        * 名字太多时留个「等 N 个」，完整清单靠列表里的「未关联」筛选看。
        */
-      const names = (result.skippedFolders ?? []).slice(0, 3).join('、');
-      const more = skipped > 3 ? `等 ${skipped} 个` : names;
-      notify(`${scope}都是最新（另有 ${skipped} 个没 N 网链接：${more}，查不了）`, 'ok', 6500);
-    } else if (failed > 0) notify(`查完 ${checked} 个都没拿到版本，看下网络或 API Key`, 'ok', 5000);
-    else notify(`${scope}都是最新版本`, 'ok', 4000);
+      const sep = locale.value === 'zh' ? '、' : ', ';
+      const names = (result.skippedFolders ?? []).slice(0, 3).join(sep);
+      const more = skipped > 3 ? t('installed.etcN', { n: skipped }) : names;
+      notify(t('installed.updAllLatestSkip', { n: skipped, names: more }), 'ok', 6500);
+    } else if (failed > 0) notify(t('installed.updNoVersion', { n: checked }), 'ok', 5000);
+    else notify(t('installed.updAllLatest', { scope }), 'ok', 4000);
   } catch (err) {
     if (!updateSilent.value) notify((err as Error).message, 'err');
   } finally {
@@ -1461,24 +1467,26 @@ const activeTask = computed(() => {
 // 用条件而不是提前 return，是为了别把同时进行的扫描给挡住。
   if (updateBusy.value && !updateSilent.value) {
     const p = updateProgress.value;
-    return p ? `检查更新 ${p.done}/${p.total}` : '检查更新…';
+    return p
+      ? t('installed.status.checking', { done: p.done, total: p.total })
+      : t('installed.status.checkingShort');
   }
-  if (loading.value) return '扫描模组…';
-  if (installing.value) return '安装中…';
-  if (rowBusy.value) return '正在写入顺序文件…';
-  if (browseLoading.value) return '读取发现页…';
-  if (diagBusy.value) return '跑诊断…';
-  if (bulkBusy.value) return '批量修改…';
-  if (sortBusy.value) return '计算排序…';
-  if (trashBusy.value) return '清理回收站…';
-  if (dragBusy.value) return '写入加载顺序…';
-  if (menuLoading.value) return '读取文件列表…';
+  if (loading.value) return t('installed.status.scanning');
+  if (installing.value) return t('installed.status.installing');
+  if (rowBusy.value) return t('installed.status.writingOrder');
+  if (browseLoading.value) return t('installed.status.readingBrowse');
+  if (diagBusy.value) return t('installed.status.diagnosing');
+  if (bulkBusy.value) return t('installed.status.bulk');
+  if (sortBusy.value) return t('installed.status.sorting');
+  if (trashBusy.value) return t('installed.status.trash');
+  if (dragBusy.value) return t('installed.status.dragOrder');
+  if (menuLoading.value) return t('installed.status.readingFiles');
   return null;
 });
 
 /** 指示器的第二行（悬停提示）：当前在查哪个模组 */
 const activeTaskHint = computed(() => {
-  if (updateProgress.value) return `正在问 N 网：${updateProgress.value.label}`;
+  if (updateProgress.value) return t('installed.status.asking', { label: updateProgress.value.label });
   return activeTask.value ?? '';
 });
 
@@ -1601,8 +1609,8 @@ function notifySearch(
     return;
   }
   const keyword = result.keyword || fallbackName;
-  const note = result.changed && result.raw ? `（原名 ${result.raw}，下划线与符号已换成空格）` : '';
-  notify(`已在浏览器搜 ${keyword}${note}${tail}`);
+  const note = result.changed && result.raw ? t('installed.searchNote', { raw: result.raw }) : '';
+  notify(t('installed.searched', { kw: keyword, note, tail }));
 }
 
 /* ---------- 社区规则检查（过时 / 冲突 / 缺必装 / 必装没排前面） ----------
@@ -1696,17 +1704,22 @@ function flagsOf(folder: string): ModFlag[] {
 
   const missing = missingByMod.value.get(key);
   if (missing?.length) {
-    flags.push({ icon: '⚠️', title: `缺少前置：${missing.map((name) => zhNameOf(name) || name).join('、')}` });
+    flags.push({
+      icon: '⚠️',
+      title: t('installed.flagMissingDep', {
+        list: missing.map((name) => zhNameOf(name) || name).join('、'),
+      }),
+    });
   }
   if (notFirstSet.value.has(key)) {
-    flags.push({ icon: '🔝', title: '社区规则要求它排在最前面，现在被排到了后面（诊断页可一键前移）' });
+    flags.push({ icon: '🔝', title: t('installed.flagNotFirst') });
   }
   if (isObsolete(folder)) {
-    flags.push({ icon: '🕰️', title: '社区已把这个模组标记为过时（多半被别的模组取代了），可以在诊断页一键禁用' });
+    flags.push({ icon: '🕰️', title: t('installed.flagObsolete') });
   }
   const update = updateOf(folder);
   if (update?.kind === 'update') {
-    flags.push({ icon: '⬆️', title: `N 网上有新版：${update.latest ?? '新版'}` });
+    flags.push({ icon: '⬆️', title: t('installed.flagUpdate', { v: update.latest ?? t('installed.newVer') }) });
   }
   if (isUnlinked(folder)) {
     flags.push({ icon: '🔗', title: t('installed.unlinkedColTip') });
@@ -1855,19 +1868,44 @@ async function moveMandatoryTop(): Promise<void> {
  * 现在每条问题后面直接给出那一步：去重、删行、补登记、把依赖上移。
  */
 
+/** 问题描述按当前语言重拼：主进程那条 message 只有中文，英文界面下要自己组 */
+function issueText(issue: OrderIssue): string {
+  const name = zhText(issue.name);
+  switch (issue.code) {
+    case 'duplicate':
+      return t('order.issueDuplicate', { name, a: issue.firstLine ?? issue.line ?? 0, b: issue.line ?? 0 });
+    case 'missing-folder':
+      return t('order.issueMissing', { name });
+    case 'reserved-folder':
+      return t('order.issueReserved', { name });
+    case 'unlisted-folder':
+      return t('order.issueUnlisted', { name });
+    case 'order-violation':
+      if (!issue.dep) return zhText(issue.message);
+      // core 里「没启用」那条不带 line，「排错了」那条带 —— 用这个区分两种说法
+      return issue.line
+        ? t('order.issueDepOrder', { a: name, b: zhText(issue.dep) })
+        : t('order.issueDepMissing', { a: name, b: zhText(issue.dep) });
+    default:
+      return zhText(issue.message);
+  }
+}
+
 /** 问题对应的按钮文案；没有可执行动作（比如顺序文件整个不存在）时返回 null */
 function issueFixLabel(issue: OrderIssue): string | null {
   switch (issue.code) {
     case 'duplicate':
-      return '去掉重复行';
+      return t('installed.issues.dedupe');
     case 'missing-folder':
-      return '删掉这行';
+      return t('installed.issues.removeLine');
     case 'unlisted-folder':
-      return '加入顺序';
+      return t('installed.issues.addToOrder');
     case 'reserved-folder':
-      return '删掉这行';
+      return t('installed.issues.removeLine');
     case 'order-violation':
-      return issue.dep ? `把 ${zhNameOf(issue.dep) || issue.dep} 上移` : null;
+      return issue.dep
+        ? t('installed.issues.moveUp', { name: zhNameOf(issue.dep) || issue.dep })
+        : null;
     default:
       return null;
   }
@@ -2805,7 +2843,7 @@ async function bulkUninstall(): Promise<void> {
     const failed = result.failed ?? [];
     let message = `已卸载 ${result.removed ?? 0} 个，文件夹都在回收站`;
     if (failed.length > 0) {
-      const head = failed.slice(0, 3).map((f) => f.folder).join('、');
+      const head = failed.slice(0, 3).map((f) => f.folder).join(locale.value === 'zh' ? '、' : ', ');
       message += `；${failed.length} 个没卸掉：${head}${failed.length > 3 ? '…' : ''}`;
     }
     notify(message, failed.length > 0 ? 'err' : 'ok', 6000);
@@ -3042,7 +3080,7 @@ async function resetOverride(field: OverrideField): Promise<void> {
   try {
     const res = await window.api.setModOverride(folder, { [field]: null });
     if (!res.ok) {
-      editError.value = res.message ?? '还原失败';
+      editError.value = res.message ?? t('installed.errRestore');
       return;
     }
     editForm.value = { ...editForm.value, [field]: '' };
@@ -3062,7 +3100,7 @@ function editTagAdd(): void {
     return;
   }
   if (editForm.value.tags.length >= 12) {
-    editError.value = '一个模组最多 12 个分类';
+    editError.value = t('installed.errTagLimit');
     return;
   }
   editForm.value.tags = [...editForm.value.tags, tag];
@@ -3117,14 +3155,14 @@ async function saveEdit(): Promise<void> {
     }
     if (Object.keys(patch).length > 0) {
       const res = await window.api.setModOverride(folder, patch);
-      if (!res.ok) failed.push(res.message ?? '保存手填信息失败');
+      if (!res.ok) failed.push(res.message ?? t('installed.errSaveInfo'));
     }
 
     // 2) N 网关联：留空就是解除
     if (dirty.link) {
       const link = editForm.value.link.trim();
       const res = await window.api.setModLink(folder, link);
-      if (!res.ok) failed.push(res.message ?? '保存 N 网关联失败');
+      if (!res.ok) failed.push(res.message ?? t('installed.errSaveLink'));
       /**
        * 填上编号就立刻摘掉「未关联」标记：用户是按那句提示去填的，
        * 保存完标记还挂在那儿会让人以为没生效。
@@ -3140,7 +3178,7 @@ async function saveEdit(): Promise<void> {
     // 3) 分类
     if (dirty.tags) {
       const res = await window.api.setModTags(folder, editForm.value.tags);
-      if (!res.ok) failed.push(res.message ?? '保存分类失败');
+      if (!res.ok) failed.push(res.message ?? t('installed.errSaveTag'));
       else if (res.tags && res.tags.length > 0) modTags.value = { ...modTags.value, [folder]: res.tags };
       else {
         const next = { ...modTags.value };
@@ -3434,12 +3472,12 @@ function issuesOfName(name: string) {
 }
 
 /** 顺序行的「⋯」菜单：置顶 / 置底 / 打开文件夹，比连点 ↑↓ 直观 */
-const ORDER_ROW_MENU = [
-  { label: '⤒ 移到最前', key: 'top' },
-  { label: '⤓ 移到最末', key: 'bottom' },
+const ORDER_ROW_MENU = computed(() => [
+  { label: t('order.menuTop'), key: 'top' },
+  { label: t('order.menuBottom'), key: 'bottom' },
   { type: 'divider' as const, key: 'd1' },
-  { label: '打开文件夹', key: 'folder' },
-];
+  { label: t('ctx.openFolder'), key: 'folder' },
+]);
 
 async function onOrderRowMenu(key: string, entry: OrderEntry): Promise<void> {
   if (key === 'folder') {
@@ -3760,7 +3798,7 @@ async function translateDesc(mod: InstalledMod | null) {
   if (!result.ok) {
     // 失败不吵人：留在原文，标题右边挂一个「重试」
     descStatus.value = 'error';
-    descError.value = result.message ?? '翻译失败';
+    descError.value = result.message ?? t('installed.errTranslate');
     return;
   }
   const zh = result.translation ?? '';
@@ -3949,7 +3987,7 @@ async function runTrial(): Promise<void> {
     const result = await window.api.translateText(text);
     trialMs.value = Math.round(performance.now() - started);
     if (!result.ok) {
-      trialErr.value = result.message ?? '翻译失败';
+      trialErr.value = result.message ?? t('installed.errTranslate');
       return;
     }
     trialOut.value = result.translation ?? '';
@@ -4256,7 +4294,7 @@ async function pumpModNames(): Promise<void> {
           } else {
             nameFailed.add(text);
             failCount++;
-            failMessage = result.message ?? '翻译失败';
+            failMessage = result.message ?? t('installed.errTranslate');
           }
         }
       } catch (err) {
@@ -4323,7 +4361,7 @@ function sumZhOf(summary: string | null | undefined): string {
   if (zh) return zh;
   if (!looksEnglish(text)) return text;
   if (sumFailed.has(text)) return text;
-  return '翻译中…';
+  return t('installed.translating');
 }
 
 function enqueueSummaries(): void {
@@ -4525,8 +4563,9 @@ function autoLinkToast(summary: AutoLinkSummary, scope: string): void {
     return;
   }
   if (summary.linked.length > 0) {
-    const names = summary.linked.slice(0, 3).map((l) => l.folder).join('、');
-    const more = summary.linked.length > 3 ? ' 等' : '';
+    const sep = locale.value === 'zh' ? '、' : ', ';
+    const names = summary.linked.slice(0, 3).map((l) => l.folder).join(sep);
+    const more = summary.linked.length > 3 ? t('installed.etcShort') : '';
     notify(`已自动关联 ${summary.linked.length} 个模组的 N 网页面：${names}${more}`);
   } else if (scope === 'manual') {
     notify(summary.message || '没有可自动关联的模组');
@@ -4599,7 +4638,7 @@ async function saveModLink(): Promise<void> {
   try {
     const result = await window.api.setModLink(folder, linkInput.value);
     if (!result.ok) {
-      linkError.value = result.message ?? '保存失败';
+      linkError.value = result.message ?? t('installed.errSave');
       return;
     }
     if (result.duplicateOf) {
@@ -4703,7 +4742,7 @@ async function saveOverride(): Promise<void> {
   try {
     const result = await window.api.setModOverride(folder, patch);
     if (!result.ok) {
-      overrideError.value = result.message ?? '保存失败';
+      overrideError.value = result.message ?? t('installed.errSave');
       return;
     }
     notify(result.cleared ? '已恢复成作者写的信息' : '已保存手填信息');
@@ -4727,7 +4766,7 @@ async function clearAllOverride(): Promise<void> {
       description: null,
     });
     if (!result.ok) {
-      overrideError.value = result.message ?? '清除失败';
+      overrideError.value = result.message ?? t('installed.errClear');
       return;
     }
     notify('已恢复成作者写的信息');
@@ -5376,11 +5415,11 @@ const appVersion = ref('0.1.0');
 
 const updateLabel = computed(() => {
   const s = updState.value;
-  if (s.status === 'checking') return '检查中…';
-  if (s.status === 'downloading') return `下载中 ${s.percent}%`;
-  if (s.status === 'available') return `发现 v${s.version}，点此下载`;
-  if (s.status === 'ready') return `v${s.version} 待安装`;
-  if (s.status === 'latest') return `v${s.version} 已是最新`;
+  if (s.status === 'checking') return t('installed.status.updateChecking');
+  if (s.status === 'downloading') return t('installed.status.downloading', { percent: s.percent });
+  if (s.status === 'available') return t('installed.status.available', { version: s.version });
+  if (s.status === 'ready') return t('installed.status.ready', { version: s.version });
+  if (s.status === 'latest') return t('installed.status.latest', { version: s.version });
   return `v${appVersion.value}`;
 });
 
@@ -5514,9 +5553,16 @@ async function confirmInstall() {
     for (const r of results) {
       if (r.ok) {
         notify(
-          `✅ ${r.name} → mods/${r.modRoot}${
-            isReservedFolder(r.modRoot ?? '') ? ' · 框架目录，不写加载顺序' : r.ordered ? ' · 已登记顺序' : ''
-          }${r.backupPath ? ' · 旧版进回收站' : ''}`,
+          t('installed.okMods', {
+            name: r.name,
+            root: r.modRoot,
+            tail: isReservedFolder(r.modRoot ?? '')
+              ? t('installed.okModsReserved')
+              : r.ordered
+                ? t('installed.okModsOrdered')
+                : '',
+            trashed: r.backupPath ? t('installed.okModsTrashed') : '',
+          }),
           'ok',
           5000,
         );
@@ -6718,7 +6764,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               :key="tb.key"
               class="set-tab"
               :class="{ active: setTab === tb.key }"
-              :title="`${t(tb.name)}（Ctrl+7 后可点）`"
+              :title="t('settings.tabSwitchTip', { name: t(tb.name) })"
               @click="pickTab(tb.key)"
             >
               <span class="set-tab-ic">{{ tb.icon }}</span>
@@ -6726,14 +6772,14 @@ function onGlobalKey(event: KeyboardEvent): void {
               <span
                 v-if="setQuery.trim() && setOtherHits.some((h) => h.key === tb.key)"
                 class="set-tab-dot"
-                title="这一页也有匹配项"
+                :title="t('settings.hitHere')"
               ></span>
             </button>
           </div>
 
           <!-- 别的分页有命中就列出来：当前页可能一条都没有，光靠标签上的小点不够显眼 -->
           <div v-if="setQuery.trim() && setOtherHits.length" class="set-hits">
-            <span>其他页也有匹配：</span>
+            <span>{{ t('settings.otherHits') }}</span>
             <button v-for="h in setOtherHits" :key="h.key" class="set-hit" @click="pickTab(h.key)">
               {{ h.icon }} {{ t(h.name) }}
             </button>
@@ -7516,13 +7562,13 @@ function onGlobalKey(event: KeyboardEvent): void {
                 <n-button
                   size="tiny"
                   :type="viewMode === 'list' ? 'primary' : 'default'"
-                  title="列表视图：一屏看版本、顺序、大小"
+                  :title="t('installed.tipViewList')"
                   @click="setViewMode('list')"
                 >☰</n-button>
                 <n-button
                   size="tiny"
                   :type="viewMode === 'card' ? 'primary' : 'default'"
-                  title="卡片视图：看封面挑模组"
+                  :title="t('installed.tipViewCard')"
                   @click="setViewMode('card')"
                 >▦</n-button>
               </div>
@@ -7550,7 +7596,7 @@ function onGlobalKey(event: KeyboardEvent): void {
             <!-- 勾选后浮出来的批量操作条：只对当前筛选可见的模组生效 -->
             <div v-if="pickedValid.length > 0" class="bulk-bar">
               <span class="bulk-count">{{ t('installed.bulk.selected', { n: pickedValid.length }) }}</span>
-              <span class="bulk-hint" title="单击选一行；Ctrl+单击加选 / 减选；Shift+单击从上一行连选到这里">{{ t('installed.bulk.hint') }}</span>
+              <span class="bulk-hint" :title="t('installed.pickHintTip')">{{ t('installed.bulk.hint') }}</span>
               <n-button size="tiny" :disabled="bulkBusy" @click="togglePickAll">
                 {{ allPicked ? t('installed.bulk.selectNone') : t('installed.bulk.selectAll') }}
               </n-button>
@@ -7564,9 +7610,9 @@ function onGlobalKey(event: KeyboardEvent): void {
                 {{ t('installed.bulk.checkPicked') }}
               </n-button>
               <span class="bulk-sep"></span>
-              <n-button size="tiny" :disabled="bulkBusy" title="把选中的模组一起启用" @click="bulkToggle(true)">{{ t('installed.bulk.enable') }}</n-button>
-              <n-button size="tiny" :disabled="bulkBusy" title="把选中的模组一起禁用，行还留在顺序文件里" @click="bulkToggle(false)">{{ t('installed.bulk.disable') }}</n-button>
-              <n-button size="tiny" type="error" :disabled="bulkBusy" title="移到回收站，列表和加载顺序一起清理" @click="bulkUninstall">
+              <n-button size="tiny" :disabled="bulkBusy" :title="t('installed.bulkEnableTip')" @click="bulkToggle(true)">{{ t('installed.bulk.enable') }}</n-button>
+              <n-button size="tiny" :disabled="bulkBusy" :title="t('installed.bulkDisableTip')" @click="bulkToggle(false)">{{ t('installed.bulk.disable') }}</n-button>
+              <n-button size="tiny" type="error" :disabled="bulkBusy" :title="t('installed.bulkUninstallTip')" @click="bulkUninstall">
                 🗑 {{ bulkBusy ? t('installed.bulk.busy') : t('installed.bulk.uninstall') }}
               </n-button>
               <span class="bulk-sep"></span>
@@ -7593,12 +7639,12 @@ function onGlobalKey(event: KeyboardEvent): void {
               <n-button
                 size="tiny"
                 :disabled="bulkBusy || tagBusy || pickedTagOptions.length === 0"
-                title="把选中模组的分类全部清掉；分类本身还留在清单里"
+                :title="t('installed.clearTagsTip')"
                 @click="clearTagsFromPicked"
               >
                 {{ t('installed.bulk.clearTags') }}
               </n-button>
-              <n-button size="tiny" quaternary title="分类管理：新建 / 改名 / 删除" @click="openTagPanel">{{ t('installed.bulk.tags') }}</n-button>
+              <n-button size="tiny" quaternary :title="t('installed.tagPanelTip')" @click="openTagPanel">{{ t('installed.bulk.tags') }}</n-button>
               <div class="spacer"></div>
               <n-button size="tiny" quaternary :disabled="bulkBusy" @click="clearPick">{{ t('installed.bulk.cancelPick') }}</n-button>
             </div>
@@ -7663,7 +7709,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                       :checked="allPicked"
                       :indeterminate="somePicked"
                       :disabled="pickable.length === 0"
-                      title="全选当前列表里能启停的模组"
+                      :title="t('installed.tipPickAll')"
                       @update:checked="togglePickAll"
                     />
                   </div>
@@ -7671,7 +7717,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                   <div
                     class="th-sort"
                     :class="{ on: sortKey === 'name' }"
-                    title="点击排序：升序 → 降序 → 回到原顺序"
+                    :title="t('installed.tipSortName')"
                     @click="toggleSort('name')"
                   >
                     {{ t('installed.colMod') }}<span class="sort-mark">{{ sortMark('name') }}</span>
@@ -7680,16 +7726,16 @@ function onGlobalKey(event: KeyboardEvent): void {
                   <div
                     class="th-sort col-version"
                     :class="{ on: sortKey === 'version' }"
-                    title="本地装的版本（手填的会带「手」字小标）"
+                    :title="t('installed.tipColCurrent')"
                     @click="toggleSort('version')"
                   >
                     {{ t('installed.colCurrent') }}<span class="sort-mark">{{ sortMark('version') }}</span>
                   </div>
-                  <div class="col-latest" title="N 网上的最新版本；「—」是还没检查过，「未关联」是 N 网上找不到这个模组的入口">{{ t('installed.colLatest') }}</div>
+                  <div class="col-latest" :title="t('installed.tipColLatest')">{{ t('installed.colLatest') }}</div>
                   <div
                     class="th-sort col-author"
                     :class="{ on: sortKey === 'author' }"
-                    title="点击排序：没写作者的始终排在最后"
+                    :title="t('installed.tipSortAuthor')"
                     @click="toggleSort('author')"
                   >
                     {{ t('installed.colAuthor') }}<span class="sort-mark">{{ sortMark('author') }}</span>
@@ -7697,7 +7743,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                   <div
                     class="th-sort"
                     :class="{ on: sortKey === 'order' }"
-                    title="按加载顺序位次排；没登记的沉到最后"
+                    :title="t('installed.tipSortOrder')"
                     @click="toggleSort('order')"
                   >
                     {{ t('installed.colOrder') }}<span class="sort-mark">{{ sortMark('order') }}</span>
@@ -7705,7 +7751,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                   <div
                     class="th-sort col-size"
                     :class="{ on: sortKey === 'size' }"
-                    title="按磁盘占用排"
+                    :title="t('installed.tipSortSize')"
                     @click="toggleSort('size')"
                   >
                     {{ t('installed.colSize') }}<span class="sort-mark">{{ sortMark('size') }}</span>
@@ -7726,7 +7772,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                         size="small"
                         :checked="picked.includes(mod.folder)"
                         :disabled="mod.orderIndex === null"
-                        :title="mod.orderIndex === null ? '不在 mod_load_order.txt 里，去「加载顺序」页登记后才能启停' : '选中后可以批量启用 / 禁用'"
+                        :title="mod.orderIndex === null ? t('installed.rowNotInOrderTip') : t('installed.rowPickTip')"
                         @update:checked="togglePick(mod.folder)"
                       />
                     </div>
@@ -7735,7 +7781,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                         size="small"
                         :value="mod.enabled"
                         :loading="rowBusy"
-                        :title="mod.enabled ? '点击禁用' : '点击启用'"
+                        :title="mod.enabled ? t('installed.clickDisable') : t('installed.clickEnable')"
                         @update:value="toggleMod(mod)"
                         @click.stop
                       />
@@ -7771,7 +7817,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                       <span v-if="flagsOf(mod.folder).length === 0" class="dim">—</span>
                     </div>
                     <div class="mono col-version">
-                      <span :title="isOverridden(mod, 'version') ? '手填的版本号' : undefined">
+                      <span :title="isOverridden(mod, 'version') ? t('installed.handVerTip') : undefined">
                         {{ mod.version ?? '—'
                         }}<span v-if="isOverridden(mod, 'version')" class="hand-dot">{{ t('installed.handShort') }}</span>
                       </span>
@@ -7781,9 +7827,9 @@ function onGlobalKey(event: KeyboardEvent): void {
                       <span
                         v-if="updateOf(mod.folder)?.kind === 'update'"
                         class="badge warn upd-chip"
-                        :title="`N 网上最新是 ${updateOf(mod.folder)?.latest ?? '新版'}`"
+                        :title="t('installed.latestIs', { v: updateOf(mod.folder)?.latest ?? t('installed.newVer') })"
                       >
-                        {{ updateOf(mod.folder)?.latest ?? '新版' }}
+                        {{ updateOf(mod.folder)?.latest ?? t('installed.newVer') }}
                       </span>
                       <span v-else-if="updateOf(mod.folder)?.latest" class="dim">{{ updateOf(mod.folder)?.latest }}</span>
                       <!-- 「未关联」是查更新时被跳过的：不标出来的话它和「还没查过」一样显示「—」，用户没法定位 -->
@@ -7795,7 +7841,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                       <span v-else class="dim">—</span>
                     </div>
                     <div class="dim col-author" :title="mod.author ?? ''">{{ mod.author ?? '—' }}</div>
-                    <div class="mono">{{ mod.orderIndex ?? '未登记' }}</div>
+                    <div class="mono">{{ mod.orderIndex ?? t('installed.unlistedShort') }}</div>
                     <div class="dim col-size">{{ fmtBytes(mod.bytes) }}</div>
                     <!-- 操作：只留「更新 / 编辑 / ⋯」三个，卸载、挪位置这些收进 ⋯ 或右键 -->
                     <div class="row-actions" @click.stop>
@@ -7803,17 +7849,17 @@ function onGlobalKey(event: KeyboardEvent): void {
                         v-if="updateOf(mod.folder)?.kind === 'update'"
                         size="tiny"
                         type="primary"
-                        title="按 N 网这条关联更新"
+                        :title="t('installed.openInNexusTip')"
                         @click="applyUpdate(mod)"
                       >
                         更新
                       </n-button>
                       <n-button size="tiny" :title="t('installed.editTip')" @click="openEdit(mod)">{{ t('installed.detail.edit') }}</n-button>
-                      <button class="row-more" title="更多操作（也可以右键这一行）" @click="openCtxMenuAt($event, mod)">⋯</button>
+                      <button class="row-more" :title="t('installed.moreTip')" @click="openCtxMenuAt($event, mod)">⋯</button>
                     </div>
                   </div>
                   <div v-if="filtered.length === 0" class="empty" style="height: 200px">
-                    <div class="hint">{{ mods.length === 0 ? 'mods 目录里没有模组' : '没有匹配的模组' }}</div>
+                    <div class="hint">{{ mods.length === 0 ? t('installed.noMods') : t('installed.noMatch') }}</div>
                   </div>
                 </div>
               </div>
@@ -7835,13 +7881,13 @@ function onGlobalKey(event: KeyboardEvent): void {
                     <span
                       class="mver mono"
                       :class="{ 'mver-hand': isOverridden(mod, 'version') }"
-                      :title="isOverridden(mod, 'version') ? '手填的版本号' : undefined"
+                      :title="isOverridden(mod, 'version') ? t('installed.handVerTip') : undefined"
                       >{{ mod.version ?? '—' }}</span
                     >
                     <span
                       v-if="updateOf(mod.folder)?.kind === 'update'"
                       class="badge warn mupd"
-                      :title="`N 网上最新是 ${updateOf(mod.folder)?.latest}`"
+                      :title="t('installed.latestIs', { v: updateOf(mod.folder)?.latest })"
                     >
                       {{ updateChip(mod) }}
                     </span>
@@ -7850,7 +7896,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                       class="mcard-pick"
                       :checked="picked.includes(mod.folder)"
                       :disabled="mod.orderIndex === null"
-                      :title="mod.orderIndex === null ? '不在 mod_load_order.txt 里，去「加载顺序」页登记后才能启停' : '选中后可以批量启用 / 禁用'"
+                      :title="mod.orderIndex === null ? t('installed.rowNotInOrderTip') : t('installed.rowPickTip')"
                       @click.stop
                       @update:checked="togglePick(mod.folder)"
                     />
@@ -7880,7 +7926,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                         size="small"
                         :value="mod.enabled"
                         :loading="rowBusy"
-                        :title="mod.enabled ? '点击禁用' : '点击启用'"
+                        :title="mod.enabled ? t('installed.clickDisable') : t('installed.clickEnable')"
                         @update:value="toggleMod(mod)"
                         @click.stop
                       />
@@ -8114,12 +8160,12 @@ function onGlobalKey(event: KeyboardEvent): void {
                 <!-- 多选后浮出来的批量条：拖动是整组搬，这里补上批量启停 -->
                 <div v-if="orderPicked.length > 1" class="bulk-bar">
                   <span class="bulk-count">{{ t('installed.bulk.selected', { n: orderPicked.length }) }}</span>
-                  <span class="bulk-hint" title="单击选一行；Ctrl+单击加选 / 减选；Shift+单击从上一行连选到这里">{{ t('installed.bulk.hint') }}</span>
+                  <span class="bulk-hint" :title="t('installed.pickHintTip')">{{ t('installed.bulk.hint') }}</span>
                   <span class="bulk-sep"></span>
-                  <n-button size="tiny" :disabled="rowBusy" title="把选中的模组一起启用" @click="bulkOrderToggle(true)">
+                  <n-button size="tiny" :disabled="rowBusy" :title="t('installed.bulkEnableTip')" @click="bulkOrderToggle(true)">
                     {{ t('installed.bulk.enable') }}
                   </n-button>
-                  <n-button size="tiny" :disabled="rowBusy" title="把选中的模组一起禁用，行还留着" @click="bulkOrderToggle(false)">
+                  <n-button size="tiny" :disabled="rowBusy" :title="t('installed.orderBulkDisableTip')" @click="bulkOrderToggle(false)">
                     {{ t('installed.bulk.disable') }}
                   </n-button>
                   <div class="spacer"></div>
@@ -8214,7 +8260,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                 <div v-for="issue in issues" :key="issue.code + issue.name" class="issue">
                   <span class="dot" :class="issue.level === 'error' ? 'err' : 'warn'"></span>
                   <div class="grow" style="min-width: 0">
-                    <span>{{ zhText(issue.message) }}</span>
+                    <span>{{ issueText(issue) }}</span>
                     <div v-if="issueFixLabel(issue)" class="dep-fix">
                       <n-button size="tiny" :disabled="rowBusy" @click="fixOrderIssue(issue)">
                         {{ issueFixLabel(issue) }}
@@ -8936,7 +8982,7 @@ function onGlobalKey(event: KeyboardEvent): void {
           <div class="lightbox-bar">
             <span class="lb-name">{{ selectedMod ? displayNameOf(selectedMod) : '' }}</span>
             <span class="lb-hint">{{ lightboxFit ? t('lightbox.zoomIn') : t('lightbox.zoomOut') }} · {{ t('lightbox.esc') }}</span>
-            <n-button size="tiny" @click="closeLightbox">关闭</n-button>
+            <n-button size="tiny" @click="closeLightbox">{{ t('modals.close') }}</n-button>
           </div>
         </div>
       </div>
