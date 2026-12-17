@@ -9,6 +9,7 @@ import type {
   InstalledMod,
   InstallPreview,
   InstallResult,
+  LoaderInstallResult,
   LogLine,
   ModSource,
   ModUpdateRow,
@@ -462,13 +463,46 @@ const modalOpen = computed(() => planning.value || pending.value.length > 0);
 const allChosen = computed(() => pending.value.filter((p) => p.canInstall).every((p) => p.chosen));
 
 function badgeText(item: InstallPreview): string {
+  if (item.kind === 'modLoader') return '装到游戏目录';
   if (!item.canInstall) return '不可安装';
   return item.targetExists ? '覆盖安装' : '可安装';
 }
 
 function badgeClass(item: InstallPreview): string {
+  // DML 不是「装不了」，是「装在别处」——用 warn 色和真正的错误区分开
+  if (item.kind === 'modLoader') return 'warn';
   if (!item.canInstall) return 'err';
   return item.targetExists ? 'warn' : 'ok';
+}
+
+/** Mod Loader 的安装结果：它不进 mods，装完还要打补丁，单独留一份状态给弹窗用 */
+const loaderBusy = ref(false);
+const loaderResult = ref<LoaderInstallResult | null>(null);
+
+async function installModLoader(item: PendingItem): Promise<void> {
+  if (loaderBusy.value || !item.archivePath) return;
+  loaderBusy.value = true;
+  try {
+    const res = await window.api.installModLoader([item.archivePath]);
+    const r = res.results?.[0] ?? null;
+    if (!res.ok || !r?.ok) {
+      loaderResult.value = r;
+      notify(`❌ ${r?.name ?? item.archiveName}：${r?.error ?? res.message ?? '安装失败'}`, 'err', 7000);
+      return;
+    }
+    loaderResult.value = r;
+    notify(
+      `✅ ${r.name} 已装到游戏根目录：写入 ${r.written ?? 0} 个文件${r.replaced ? `，覆盖 ${r.replaced} 个（旧的已进回收站）` : ''}`,
+      'ok',
+      6500,
+    );
+    // 装完重探一次：诊断里「没装 DML」那一项应该自己消失
+    probe.value = await window.api.probeGame();
+  } catch (err) {
+    notify(`安装失败：${(err as Error).message}`, 'err');
+  } finally {
+    loaderBusy.value = false;
+  }
 }
 
 /* ---------------- 发现页 / Nexus 账号 ---------------- */
@@ -5397,6 +5431,7 @@ function closeModal() {
   pending.value = [];
   rejectedFiles.value = [];
   planSources.value = {};
+  loaderResult.value = null;
 }
 
 /** 第二段：用户勾选确认后才真正逐个解压落盘 */
@@ -8647,26 +8682,47 @@ function onGlobalKey(event: KeyboardEvent): void {
                     v-for="item in pending"
                     :key="item.archivePath"
                     class="batch-row"
-                    :class="{ off: !item.chosen }"
+                    :class="{ off: !item.chosen && item.kind !== 'modLoader' }"
                   >
                     <n-checkbox
+                      v-if="item.kind !== 'modLoader'"
                       size="small"
                       :checked="item.chosen"
                       :disabled="!item.canInstall"
                       @update:checked="(v: boolean) => (item.chosen = v)"
                     />
+                    <span v-else class="loader-ic">⚙</span>
                     <div class="grow" style="min-width: 0">
                       <div class="brow-name">
                         <span>{{ item.archiveName }}</span>
                         <span v-if="item.kind === 'folder'" class="folder-chip">{{ t('modals.fromFolder') }}</span>
+                        <span v-else-if="item.kind === 'modLoader'" class="folder-chip">{{ t('modals.loaderChip') }}</span>
                       </div>
-                      <div class="f">
-                        {{ t('modals.filesLine', { root: item.modRoot, n: item.fileCount, size: fmtBytes(item.totalBytes ?? 0) }) }}
-                      </div>
-                      <div v-if="!item.hasModFile" class="dim">{{ t('modals.noModFile') }}</div>
-                      <div v-else-if="(item.warnings ?? []).length > 0" class="dim">{{ item.warnings?.[0] }}</div>
+                      <template v-if="item.kind === 'modLoader'">
+                        <div class="dim">{{ t('modals.loaderHint') }}</div>
+                        <div v-if="loaderResult?.ok" class="dim">
+                          {{ t('modals.loaderDone', { n: loaderResult.written ?? 0, replaced: loaderResult.replaced ?? 0 }) }}
+                          <template v-if="loaderResult.keptOrderFile"> · {{ t('modals.loaderKeptOrder') }}</template>
+                        </div>
+                        <div v-else-if="loaderResult && !loaderResult.ok" class="dim">{{ loaderResult.error }}</div>
+                      </template>
+                      <template v-else>
+                        <div class="f">
+                          {{ t('modals.filesLine', { root: item.modRoot, n: item.fileCount, size: fmtBytes(item.totalBytes ?? 0) }) }}
+                        </div>
+                        <div v-if="!item.hasModFile" class="dim">{{ t('modals.noModFile') }}</div>
+                        <div v-else-if="(item.warnings ?? []).length > 0" class="dim">{{ item.warnings?.[0] }}</div>
+                      </template>
                     </div>
-                    <span class="badge" :class="badgeClass(item)">{{ badgeText(item) }}</span>
+                    <div v-if="item.kind === 'modLoader'" class="loader-act">
+                      <n-button size="tiny" type="primary" :loading="loaderBusy" @click="installModLoader(item)">
+                        {{ loaderResult?.ok ? t('modals.loaderReinstall') : t('modals.loaderInstall') }}
+                      </n-button>
+                      <n-button v-if="loaderResult?.ok && !modsOn" size="tiny" @click="setModsEnabled(true)">
+                        {{ t('modals.loaderPatch') }}
+                      </n-button>
+                    </div>
+                    <span v-else class="badge" :class="badgeClass(item)">{{ badgeText(item) }}</span>
                   </div>
                 </div>
 
@@ -8687,7 +8743,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <label v-if="pending.length > 1" class="check">
                 <n-checkbox size="small" :checked="allChosen" @update:checked="toggleAll" /> {{ t('modals.selectAll') }}
               </label>
-              <label class="check"><n-checkbox v-model:checked="addToOrder" size="small" /> {{ t('modals.addToOrder') }}</label>
+              <label v-if="pending.some((p) => p.kind !== 'modLoader')" class="check"><n-checkbox v-model:checked="addToOrder" size="small" /> {{ t('modals.addToOrder') }}</label>
               <div class="spacer"></div>
               <n-button @click="closeModal">{{ t('modals.cancel') }}</n-button>
               <n-button type="primary" :disabled="chosenCount === 0 || installing" @click="confirmInstall">

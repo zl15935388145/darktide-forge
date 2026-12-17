@@ -3026,6 +3026,22 @@ input[type='checkbox'] {
   vertical-align: 1px;
 }
 
+/* Mod Loader 那一行：勾选框位置换成齿轮，右侧换成两个动作按钮 */
+.loader-ic {
+  width: 16px;
+  text-align: center;
+  color: var(--gold, #c8a24a);
+  font-size: 13px;
+  flex: none;
+}
+
+.loader-act {
+  display: flex;
+  gap: 6px;
+  flex: none;
+  align-items: center;
+}
+
 .result-row {
   display: flex;
   align-items: flex-start;

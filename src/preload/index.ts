@@ -61,6 +61,8 @@ const api = {
     addToOrder: boolean,
     sources?: Record<string, { modId: number; fileId: number | null; version: string | null }>,
   ) => ipcRenderer.invoke('mod:installBatch', archivePaths, addToOrder, sources),
+  // Darktide Mod Loader 单个入口：落点是游戏根目录，不进 mods
+  installModLoader: (paths: string[]) => ipcRenderer.invoke('mod:installLoader', paths),
   uninstallMod: (folder: string) => ipcRenderer.invoke('mod:uninstall', folder),
   uninstallMany: (folders: string[]) => ipcRenderer.invoke('mod:uninstallMany', folders),
   getModTags: () => ipcRenderer.invoke('mods:tags'),

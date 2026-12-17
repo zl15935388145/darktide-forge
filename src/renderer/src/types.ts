@@ -196,8 +196,8 @@ export interface InstallPreview {
   message?: string;
   archivePath?: string;
   archiveName?: string;
-  /** 这一项是压缩包还是文件夹（文件夹会标注在安装清单里） */
-  kind?: 'archive' | 'folder';
+  /** 这一项是压缩包、文件夹，还是 Mod Loader（后者要装到游戏根目录，不进 mods） */
+  kind?: 'archive' | 'folder' | 'modLoader';
   canInstall?: boolean;
   modRoot?: string;
   fileCount?: number;
@@ -227,6 +227,18 @@ export interface InstallResult {
   bytes?: number;
   backupPath?: string | null;
   ordered?: boolean;
+}
+
+/** Mod Loader 安装结果：落点是游戏根目录，所以没有 modRoot / 顺序登记 */
+export interface LoaderInstallResult {
+  name: string;
+  ok: boolean;
+  written?: number;
+  replaced?: number;
+  same?: number;
+  keptOrderFile?: boolean;
+  backupDir?: string | null;
+  error?: string;
 }
 
 /** 批量体检返回：items 与 archived 的一一对应，rejected 是同批里被拒的非 zip */
@@ -483,6 +495,8 @@ export interface ForgeApi {
     addToOrder: boolean,
     sources?: Record<string, { modId: number; fileId: number | null; version: string | null }>,
   ): Promise<{ ok: boolean; message?: string; results?: InstallResult[] }>;
+  /** Darktide Mod Loader：落点是游戏根目录，返回每个文件的写入/覆盖统计 */
+  installModLoader(paths: string[]): Promise<{ ok: boolean; message?: string; results?: LoaderInstallResult[] }>;
   setAutomation(patch: {
     autoInstall?: boolean;
     autoEnable?: boolean;

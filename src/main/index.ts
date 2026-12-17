@@ -62,6 +62,7 @@ import {
   type ModSortKey,
 } from '../core/nexus.ts';
 import { installMany, previewFolder, readArchive, readSourceMeta, uninstallMod } from '../core/install.ts';
+import { detectModLoader, installModLoader } from '../core/modLoader.ts';
 import { isInsideDir } from '../core/pathGuard.ts';
 import { configureSevenZip } from '../core/sevenZip.ts';
 import { parseModInfo, pendingUpdates, pickMainFile, planUpdates } from '../core/updates.ts';
@@ -2435,6 +2436,30 @@ function registerIpc(): void {
     if (!read.ok) return { ok: false as const, archivePath, message: read.error };
 
     const plan = planFromEntries(read.entries, basename(archivePath));
+
+    // DML 不是模组，装进 mods 是错的：单独标出来，界面换成「装到游戏目录」的入口
+    const loader = detectModLoader(plan.files);
+    if (loader.isLoader) {
+      logInfo('识别到 Darktide Mod Loader 包', { name: basename(archivePath), reason: loader.reason });
+      return {
+        ok: true as const,
+        archivePath,
+        archiveName: plan.archiveName,
+        kind: 'modLoader' as const,
+        canInstall: false,
+        modRoot: '',
+        fileCount: plan.files.length,
+        totalBytes: plan.totalBytes,
+        hasModFile: false,
+        wrapper: plan.wrapper,
+        sampleFiles: plan.files.slice(0, 12).map((f) => f.targetPath),
+        moreFiles: Math.max(0, plan.files.length - 12),
+        warnings: ['这是 Darktide Mod Loader：要装到游戏根目录，不能放进 mods'],
+        unsafe: plan.unsafe.slice(0, 5),
+        targetExists: false,
+      };
+    }
+
     return {
       ok: true as const,
       archivePath,
@@ -2605,7 +2630,68 @@ function registerIpc(): void {
     return { ok: true, results };
   });
 
-  /** 设置页按钮：把已安装但没编号的模组整体补一遍（装的早、当时还没这个功能） */
+  /**
+   * 单独装 Darktide Mod Loader：解到游戏根目录，不是 mods。
+   *
+   * 走的是和普通安装不同的落点，所以单独一个入口，由渲染层在体检发现
+   * `kind === 'modLoader'` 时显式调用 —— 不会有人误触，也不会被批量安装带进来。
+   */
+  ipcMain.handle('mod:installLoader', async (_e, paths: string[]) => {
+    const { gamePath } = await loadSettings();
+    if (!gamePath) {
+      logWarn('安装 Mod Loader 被拒：没有游戏目录');
+      return { ok: false, message: '还没有设置游戏目录' };
+    }
+
+    const list = (Array.isArray(paths) ? paths : []).filter((p) => typeof p === 'string' && p.length > 0);
+    if (list.length === 0) return { ok: false, message: '没有选择任何文件' };
+
+    const results: Array<Record<string, unknown>> = [];
+    for (const path of list) {
+      const name = basename(path);
+      const read = await readArchive(path);
+      if (!read.ok) {
+        results.push({ name, ok: false, error: read.error });
+        continue;
+      }
+      const plan = planFromEntries(read.entries, name);
+      if (!plan.ok) {
+        results.push({ name, ok: false, error: plan.warnings[0] ?? '压缩包体检未通过' });
+        continue;
+      }
+      const hit = detectModLoader(plan.files);
+      if (!hit.isLoader) {
+        results.push({ name, ok: false, error: '这个包不是 Darktide Mod Loader' });
+        continue;
+      }
+
+      const outcome = await installModLoader(read.entries, plan, {
+        gameDir: gamePath,
+        trashDir: trashDir(),
+      });
+      logInfo(`安装 Mod Loader ${name}`, {
+        ok: outcome.ok,
+        written: outcome.written,
+        replaced: outcome.replaced,
+        same: outcome.same,
+        keptOrderFile: outcome.keptOrderFile,
+        backup: outcome.backupDir,
+        error: outcome.error ?? null,
+      });
+      results.push({
+        name,
+        ok: outcome.ok,
+        written: outcome.written,
+        replaced: outcome.replaced,
+        same: outcome.same,
+        keptOrderFile: outcome.keptOrderFile,
+        backupDir: outcome.backupDir,
+        error: outcome.error,
+      });
+    }
+
+    return { ok: results.some((r) => r.ok === true), results };
+  });
   ipcMain.handle('links:autoFill', async () => {
     const summary = await autoLinkMissing(null);
     broadcastAutoLinked(summary, 'manual');
