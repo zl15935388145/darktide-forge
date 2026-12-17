@@ -740,7 +740,9 @@ input[type='checkbox'] {
 .thead,
 .trow {
   display: grid;
-  grid-template-columns: 34px 44px minmax(150px, 1fr) 62px 86px 86px 92px 64px 72px 124px;
+  /* 第四列是「标记」：从只有图标改成 4 字标签后要 120px 才放得下两个，
+     这 70px 是从模组名那一档（1fr，最少 150）挤出来的，仍有余量 */
+  grid-template-columns: 34px 44px minmax(150px, 1fr) 120px 86px 86px 92px 64px 72px 124px;
   align-items: center;
   gap: 8px;
   padding: 0 18px;
@@ -754,13 +756,14 @@ input[type='checkbox'] {
    用 .thead/.trow 做前缀把特异性顶上去，否则 display:none 会被覆盖掉。
 
    阈值按「这一档真正需要多宽」来定，不凭感觉：
-   十列那套固定宽度加起来要 ~930px，八列那套要 ~640px。低于需求的那一段
+   十列那套固定宽度加起来要 ~1000px，八列那套要 ~650px。低于需求的那一段
    原来会硬挤成横向滚动，行尾按钮正好被右侧详情面板挡住 —— 阈值挪到 950 / 660，
    每一档都只在放得下的尺寸里生效。 */
 @container (max-width: 950px) {
   .thead,
   .trow {
-    grid-template-columns: 30px 42px minmax(120px, 1fr) 58px 80px 80px 56px 116px;
+    /* 八列档标记列只放得下一个标签，多出来的由 .col-flags 裁掉 */
+    grid-template-columns: 30px 42px minmax(120px, 1fr) 64px 80px 80px 56px 116px;
     gap: 6px;
     padding: 0 10px;
   }
@@ -776,6 +779,12 @@ input[type='checkbox'] {
   .trow .col-size {
     display: none;
   }
+
+  /* 标记列只剩 64px，放不下第二个标签。与其让后一个被裁成半截，
+     不如只留最严重的那个（flagsOf 已经按严重程度排过序） */
+  .col-flags .flag:nth-child(n + 2) {
+    display: none;
+  }
 }
 
 /* 再窄就把两列版本号也砍掉，只留「名字 + 标记 + 顺序 + 操作」。
@@ -783,7 +792,8 @@ input[type='checkbox'] {
 @container (max-width: 660px) {
   .thead,
   .trow {
-    grid-template-columns: 30px 42px minmax(110px, 1fr) 50px 56px 120px;
+    /* 标记列 58px：4 个字的标签（「顺序不对」）刚好放得下，再窄就要被裁边了 */
+    grid-template-columns: 30px 42px minmax(110px, 1fr) 58px 56px 120px;
   }
 
   .thead .col-version,
@@ -4177,17 +4187,48 @@ input[type='checkbox'] {
 .col-flags {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   font-size: 12.5px;
   line-height: 1;
   overflow: hidden;
 }
 
+/* 标记做成小色块：文字说明状态，颜色分严重程度，色弱也能靠字读出来 */
 .col-flags .flag {
   cursor: help;
-  /* emoji 在不同字体下高度不一，压成同一行时不至于把行高顶开 */
   display: inline-flex;
   align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.col-flags .flag.tone-danger {
+  color: var(--danger-text);
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 42%, transparent);
+}
+
+.col-flags .flag.tone-warn {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+}
+
+.col-flags .flag.tone-info {
+  color: var(--info);
+  background: color-mix(in srgb, var(--info) 18%, transparent);
+  border-color: color-mix(in srgb, var(--info) 42%, transparent);
+}
+
+.col-flags .flag.tone-muted {
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--text-3) 14%, transparent);
+  border-color: color-mix(in srgb, var(--text-3) 30%, transparent);
 }
 
 /* 设置页回收站：一行一个旧版本目录，目录名可以很长，压缩掉尾部而不是换行。

@@ -1701,16 +1701,19 @@ const missingByMod = computed(() => {
 /** 「必装但没排最前」的目录名集合（小写），列表里逐行判断用 */
 const notFirstSet = computed(() => new Set((rules.value?.mandatoryNotFirst ?? []).map((name) => name.toLowerCase())));
 interface ModFlag {
-  /** 图标名，模板里交给 Icon.vue 渲染，不再塞 emoji */
-  icon: IconName;
+  /** 标签上的短文字：表格里一眼能读懂的，不再用只有图标的形式 */
+  label: string;
+  /** 悬停时的完整原因 */
   title: string;
+  /** 颜色档：danger 红 / warn 铜 / info 蓝 / muted 灰，用来区分严重程度 */
+  tone: 'danger' | 'warn' | 'info' | 'muted';
 }
 /**
- * 一行模组要挂哪些状态图标。
+ * 一行模组要挂哪些状态标记。
  *
  * 只做「扫一眼就知道有事」这一层：具体怎么修仍然在诊断页和右键菜单里，
- * 这里给出图标 + 一句原因，避免表格变成第二块告警面板。
- * 顺序按严重程度：缺前置 → 需前移 → 过时 → 有更新 → 未关联。
+ * 这里给出短标签 + 一句原因，避免表格变成第二块告警面板。
+ * 顺序按严重程度：缺前置 → 顺序不对 → 过时 → 有更新 → 未关联。
  */
 function flagsOf(folder: string): ModFlag[] {
   const key = folder.toLowerCase();
@@ -1718,24 +1721,29 @@ function flagsOf(folder: string): ModFlag[] {
   const missing = missingByMod.value.get(key);
   if (missing?.length) {
     flags.push({
-      icon: 'alert',
+      label: t('installed.flagShortMissing'),
+      tone: 'danger',
       title: t('installed.flagMissingDep', {
         list: missing.map((name) => zhNameOf(name) || name).join('、'),
       }),
     });
   }
   if (notFirstSet.value.has(key)) {
-    flags.push({ icon: 'arrow-up', title: t('installed.flagNotFirst') });
+    flags.push({ label: t('installed.flagShortOrder'), tone: 'warn', title: t('installed.flagNotFirst') });
   }
   if (isObsolete(folder)) {
-    flags.push({ icon: 'clock', title: t('installed.flagObsolete') });
+    flags.push({ label: t('installed.flagShortObsolete'), tone: 'muted', title: t('installed.flagObsolete') });
   }
   const update = updateOf(folder);
   if (update?.kind === 'update') {
-    flags.push({ icon: 'download', title: t('installed.flagUpdate', { v: update.latest ?? t('installed.newVer') }) });
+    flags.push({
+      label: t('installed.flagShortUpdate'),
+      tone: 'info',
+      title: t('installed.flagUpdate', { v: update.latest ?? t('installed.newVer') }),
+    });
   }
   if (isUnlinked(folder)) {
-    flags.push({ icon: 'link', title: t('installed.unlinkedColTip') });
+    flags.push({ label: t('installed.flagShortUnlinked'), tone: 'muted', title: t('installed.unlinkedColTip') });
   }
   return flags;
 }
@@ -7415,11 +7423,15 @@ function onGlobalKey(event: KeyboardEvent): void {
                         </div>
                       </div>
                     </div>
-                    <!-- 状态标记：缺前置 / 需前移 / 过时 / 有更新 / 未关联，具体原因在 tooltip 里 -->
+                    <!-- 状态标记：缺前置 / 顺序不对 / 已过时 / 有更新 / 未关联，短文字 + 颜色分档，具体原因在 tooltip 里 -->
                     <div class="col-flags">
-                      <span v-for="flag in flagsOf(mod.folder)" :key="flag.icon" class="flag" :title="flag.title">
-                        <Icon :name="flag.icon" :size="14" />
-                      </span>
+                      <span
+                        v-for="flag in flagsOf(mod.folder)"
+                        :key="flag.label"
+                        class="flag"
+                        :class="`tone-${flag.tone}`"
+                        :title="flag.title"
+                      >{{ flag.label }}</span>
                       <span v-if="flagsOf(mod.folder).length === 0" class="dim">—</span>
                     </div>
                     <div class="mono col-version">
@@ -7544,6 +7556,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                       <AppSwitch
                         :value="mod.enabled"
                         :loading="rowBusy"
+                        :show-label="false"
                         :title="mod.enabled ? t('installed.clickDisable') : t('installed.clickEnable')"
                         @update:value="toggleMod(mod)"
                         @click.stop
