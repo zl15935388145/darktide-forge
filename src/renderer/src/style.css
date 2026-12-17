@@ -500,8 +500,13 @@ input[type='checkbox'] {
   box-shadow: inset 0 0 0 1px var(--line);
 }
 
+/* 导航图标容器：以前放 emoji 靠 font-size 定位，现在装 18px 的 SVG，靠 flex 居中 */
 .rail-item .ic {
-  font-size: 17px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
   line-height: 1;
 }
 
@@ -989,9 +994,13 @@ input[type='checkbox'] {
 }
 
 .sort-mark {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 3px;
   font-size: 9px;
   line-height: 1;
   color: var(--text-3);
+  vertical-align: middle;
 }
 
 .th-sort.on .sort-mark {
@@ -1318,7 +1327,11 @@ input[type='checkbox'] {
 }
 
 .set-tab-ic {
-  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
   line-height: 1;
 }
 
@@ -1351,6 +1364,9 @@ input[type='checkbox'] {
   color: var(--text-2);
   font-size: 11.5px;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .set-hit:hover {
@@ -1433,9 +1449,12 @@ input[type='checkbox'] {
 .set-ic {
   flex: 0 0 auto;
   width: 26px;
-  text-align: center;
-  font-size: 16px;
-  line-height: 1.2;
+  /* 现在装的是 16px 的 SVG 图标：靠 flex 对齐，别再靠字号 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  color: var(--text-3);
 }
 
 .set-main {
@@ -3012,6 +3031,10 @@ input[type='checkbox'] {
   cursor: pointer;
   font-size: 14px;
   line-height: 1;
+  /* 里面是三点图标，flex 居中 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .row-more:hover {
@@ -3149,6 +3172,10 @@ input[type='checkbox'] {
   cursor: pointer;
   font-size: 12px;
   line-height: 1;
+  /* 里面换成 13px 的箭头图标：flex 居中，不然字号的基线偏移会把箭头顶歪 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .omove button:first-child {
@@ -3263,6 +3290,9 @@ input[type='checkbox'] {
   color: var(--gold, #c8a24a);
   font-size: 13px;
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .loader-act {
@@ -3570,6 +3600,13 @@ input[type='checkbox'] {
   margin-top: 9px;
   font-size: 11px;
   color: var(--text-3);
+}
+
+/* 下载数 / 点赞数前头的小图标：数字和图标各自居中，数字等宽也不抖 */
+.card-stats > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
 }
 
 /* 拖拽遮罩：整窗接收，pointer-events 关掉否则 drop 落不到窗口上 */
@@ -4234,6 +4271,10 @@ input[type='checkbox'] {
   user-select: none;
   font-size: 13px;
   letter-spacing: 1px;
+  /* 里面是 13px 的六点图标，flex 居中才不会被行高推歪 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .orow:active .drag-handle {
@@ -4578,6 +4619,8 @@ input[type='checkbox'] {
   margin-left: auto;
   color: var(--text-3);
   font-size: 10px;
+  display: inline-flex;
+  align-items: center;
 }
 
 .ctx-dim {
@@ -4970,10 +5013,12 @@ input[type='checkbox'] {
 .acct-crown {
   position: absolute;
   top: -4px;
-  right: -2px;
+  right: -5px;
   font-size: 9px;
   color: var(--brass-2);
   text-shadow: 0 0 4px rgba(0, 0, 0, 0.7);
+  display: inline-flex;
+  align-items: center;
 }
 
 .acct-card {
@@ -5013,6 +5058,9 @@ input[type='checkbox'] {
   color: var(--text-3);
   font-size: 12px;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  vertical-align: -1px;
 }
 
 .acct-ext:hover {
@@ -5258,4 +5306,33 @@ input[type='checkbox'] {
 /* 没有高亮块时（欢迎页 / 结束页）没有 box-shadow 铺底，这里自己给一层遮罩 */
 .tour.no-hole {
   background: rgba(6, 5, 4, 0.68);
+}
+
+/* ---------------- 线性图标排版 ----------------
+   图标从 emoji 换成 SVG 之后，容器不能再靠字号撑位置：
+   一律 flex 居中，和相邻文字的间距用固定值，换主题、换系统字体都不跑位。 */
+.n-button > .icon {
+  margin-right: 5px;
+}
+
+.n-button > .icon:last-child {
+  margin-right: 0;
+}
+
+/* 按钮里的「图标 + 文字 + 小箭头」组合，箭头离文字近一点 */
+.card-dl > .icon:last-child {
+  margin-left: -1px;
+}
+
+.mcover-ph,
+.cover-hero-empty,
+.card-ph,
+.drop-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.flag .icon {
+  display: block;
 }

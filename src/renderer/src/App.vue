@@ -61,6 +61,8 @@ import { useI18n } from 'vue-i18n';
 import { applyLang, type LangSetting } from './i18n';
 import { tToast } from './i18n/toast';
 import { tLog } from './i18n/log';
+import Icon from './components/Icon.vue';
+import type { IconName } from './components/icons';
 
 const { t, te, locale } = useI18n();
 
@@ -559,7 +561,7 @@ async function installModLoader(item: PendingItem): Promise<void> {
     const r = res.results?.[0] ?? null;
     if (!res.ok || !r?.ok) {
       loaderResult.value = r;
-      notify(`❌ ${r?.name ?? item.archiveName}：${r?.error ?? res.message ?? '安装失败'}`, 'err', 7000);
+      notify(`${r?.name ?? item.archiveName}：${r?.error ?? res.message ?? '安装失败'}`, 'err', 7000);
       return;
     }
     loaderResult.value = r;
@@ -1317,9 +1319,10 @@ function toggleSort(key: ModSortKey): void {
   sortDir.value = 'asc';
 }
 
-function sortMark(key: ModSortKey): string {
-  if (sortKey.value !== key) return '↕';
-  return sortDir.value === 'asc' ? '▲' : '▼';
+/** 表头的排序指示：未选中是双箭头，选中后是单箭头。模板里换成图标渲染 */
+function sortMark(key: ModSortKey): IconName {
+  if (sortKey.value !== key) return 'order';
+  return sortDir.value === 'asc' ? 'chevron-up' : 'chevron-down';
 }
 
 /** 下拉和表头读写同一份状态，两个入口永远一致 */
@@ -1854,7 +1857,8 @@ const missingByMod = computed(() => {
 const notFirstSet = computed(() => new Set((rules.value?.mandatoryNotFirst ?? []).map((name) => name.toLowerCase())));
 
 interface ModFlag {
-  icon: string;
+  /** 图标名，模板里交给 Icon.vue 渲染，不再塞 emoji */
+  icon: IconName;
   title: string;
 }
 
@@ -1872,24 +1876,24 @@ function flagsOf(folder: string): ModFlag[] {
   const missing = missingByMod.value.get(key);
   if (missing?.length) {
     flags.push({
-      icon: '⚠️',
+      icon: 'alert',
       title: t('installed.flagMissingDep', {
         list: missing.map((name) => zhNameOf(name) || name).join('、'),
       }),
     });
   }
   if (notFirstSet.value.has(key)) {
-    flags.push({ icon: '🔝', title: t('installed.flagNotFirst') });
+    flags.push({ icon: 'arrow-up', title: t('installed.flagNotFirst') });
   }
   if (isObsolete(folder)) {
-    flags.push({ icon: '🕰️', title: t('installed.flagObsolete') });
+    flags.push({ icon: 'clock', title: t('installed.flagObsolete') });
   }
   const update = updateOf(folder);
   if (update?.kind === 'update') {
-    flags.push({ icon: '⬆️', title: t('installed.flagUpdate', { v: update.latest ?? t('installed.newVer') }) });
+    flags.push({ icon: 'download', title: t('installed.flagUpdate', { v: update.latest ?? t('installed.newVer') }) });
   }
   if (isUnlinked(folder)) {
-    flags.push({ icon: '🔗', title: t('installed.unlinkedColTip') });
+    flags.push({ icon: 'link', title: t('installed.unlinkedColTip') });
   }
   return flags;
 }
@@ -5186,17 +5190,18 @@ async function setDesktop(patch: { trayOnClose?: boolean; autoLaunch?: boolean }
  * 现在一页只放同类设置，切页比滚屏快。搜索是第二道保险，
  * 输入时只过滤当前页，其余分页上有命中就在标签上点个圆点提示。
  */
-const SET_TABS = [
-  { key: 'general', name: 'settings.tabs.general', icon: '⚙', kw: '启动 恢复 上次 页面 窗口 托盘 关闭 开机 自启 后台 通知 位置 测试 提醒 弹出 角落 语言 language' },
-  { key: 'appearance', name: 'settings.tabs.appearance', icon: '🎨', kw: '主题 配色 色调 壁纸 背景 可见度 不透明度 缩放 界面 字号 皮肤 纯色 图片 大小' },
-  { key: 'mods', name: 'settings.tabs.mods', icon: '🧩', kw: '模组 游戏 目录 路径 mods 自动 安装 启用 更新 检查 配额 关联 n网 补全 链接 覆盖 回收站 搜索' },
-  { key: 'account', name: 'settings.tabs.account', icon: '🌐', kw: 'nexus 账号 key 密钥 配额 中文名 数据库 翻译 缓存 有道 离线 会员 引擎 资料库 导入 移除 每小时 每天' },
-  { key: 'keys', name: 'settings.tabs.keys', icon: '⌨', kw: '快捷键 键盘 ctrl shift 空格 删除 f5 esc home end 翻页 搜索 多选 上下 全选 设置' },
-  { key: 'storage', name: 'settings.tabs.storage', icon: '🗑', kw: '回收站 磁盘 空间 占用 容量 旧版本 清理 大小 剩余 删除 恢复' },
-  { key: 'about', name: 'settings.tabs.about', icon: 'ℹ', kw: '关于 版本 更新 electron chromium node 系统 数据目录 日志 环境 许可 声明 商标 第三方 版权' },
-] as const;
+type SetTabKey = 'general' | 'appearance' | 'mods' | 'account' | 'keys' | 'storage' | 'about';
 
-type SetTabKey = (typeof SET_TABS)[number]['key'];
+/** 设置页左侧分页：icon 用图标名而不是字符，换主题/字体也不会变形 */
+const SET_TABS: { key: SetTabKey; name: string; icon: IconName; kw: string }[] = [
+  { key: 'general', name: 'settings.tabs.general', icon: 'settings', kw: '启动 恢复 上次 页面 窗口 托盘 关闭 开机 自启 后台 通知 位置 测试 提醒 弹出 角落 语言 language' },
+  { key: 'appearance', name: 'settings.tabs.appearance', icon: 'palette', kw: '主题 配色 色调 壁纸 背景 可见度 不透明度 缩放 界面 字号 皮肤 纯色 图片 大小' },
+  { key: 'mods', name: 'settings.tabs.mods', icon: 'puzzle', kw: '模组 游戏 目录 路径 mods 自动 安装 启用 更新 检查 配额 关联 n网 补全 链接 覆盖 回收站 搜索' },
+  { key: 'account', name: 'settings.tabs.account', icon: 'globe', kw: 'nexus 账号 key 密钥 配额 中文名 数据库 翻译 缓存 有道 离线 会员 引擎 资料库 导入 移除 每小时 每天' },
+  { key: 'keys', name: 'settings.tabs.keys', icon: 'keyboard', kw: '快捷键 键盘 ctrl shift 空格 删除 f5 esc home end 翻页 搜索 多选 上下 全选 设置' },
+  { key: 'storage', name: 'settings.tabs.storage', icon: 'trash', kw: '回收站 磁盘 空间 占用 容量 旧版本 清理 大小 剩余 删除 恢复' },
+  { key: 'about', name: 'settings.tabs.about', icon: 'file', kw: '关于 版本 更新 electron chromium node 系统 数据目录 日志 环境 许可 声明 商标 第三方 版权' },
+];
 
 /** 界面语言三选一；label 存语言键，显示时再翻 */
 const LANG_OPTIONS: { key: LangSetting; label: string }[] = [
@@ -5284,7 +5289,7 @@ const currentLanguage = computed<LangSetting>(() => settings.value?.language ?? 
 async function setLanguage(lang: LangSetting): Promise<void> {
   const result = await window.api.setPrefs({ language: lang });
   if (!result.ok || !result.settings) {
-    notify(t('settings.language.name') + '：' + t('common.save') + ' ✗', 'err');
+    notify(t('settings.language.name') + '：' + t('common.save'), 'err');
     return;
   }
   // 不写回 settings，界面里的当前语言就永远停在旧值上 —— 选中的那个不会亮
@@ -5780,7 +5785,7 @@ async function confirmInstall() {
           5000,
         );
       } else {
-        notify(`❌ ${r.name}：${r.error ?? '未知原因'}`, 'err');
+        notify(`${r.name}：${r.error ?? '未知原因'}`, 'err');
       }
     }
     closeModal();
@@ -6261,7 +6266,7 @@ function onGlobalKey(event: KeyboardEvent): void {
             :title="nexus.hasKey ? t('account.connectedTip', { name: nexus.account?.name ?? t('account.notConnected') }) : t('account.notConnectedTip')"
           >
             <span class="acct-ava">{{ accountInitial }}</span>
-            <span v-if="nexus.account?.isPremium" class="acct-crown" :title="t('account.planPremium')">★</span>
+            <span v-if="nexus.account?.isPremium" class="acct-crown" :title="t('account.planPremium')"><Icon name="star" :size="9" /></span>
           </button>
         </template>
 
@@ -6271,7 +6276,7 @@ function onGlobalKey(event: KeyboardEvent): void {
             <div class="acct-id">
               <div class="acct-name">
                 {{ nexus.account?.name ?? (nexus.hasKey ? t('account.notConnected') : t('account.notConnected')) }}
-                <button v-if="nexus.hasKey" class="acct-ext" :title="t('account.openPage')" @click="openKeyPage">↗</button>
+                <button v-if="nexus.hasKey" class="acct-ext" :title="t('account.openPage')" @click="openKeyPage"><Icon name="external" :size="12" /></button>
               </div>
               <div class="acct-plan" :class="{ premium: nexus.account?.isPremium }">
                 <template v-if="!nexus.hasKey">{{ t('account.noKey') }}</template>
@@ -6334,24 +6339,24 @@ function onGlobalKey(event: KeyboardEvent): void {
     <div class="body">
       <div class="rail" data-tour="rail">
         <button class="rail-item" :class="{ active: view === 'installed' }" :title="t('nav.installedTip')" @click="view = 'installed'">
-          <span class="ic">🗂</span>{{ t('nav.installed') }}
+          <span class="ic"><Icon name="grid" :size="18" /></span>{{ t('nav.installed') }}
           <span v-if="pendingUpdateCount > 0" class="rail-badge">{{ pendingUpdateCount }}</span>
         </button>
         <button class="rail-item" :class="{ active: view === 'order' }" :title="t('nav.orderTip')" @click="view = 'order'">
-          <span class="ic">⇅</span>{{ t('nav.order') }}
+          <span class="ic"><Icon name="order" :size="18" /></span>{{ t('nav.order') }}
         </button>
         <button class="rail-item" :class="{ active: view === 'browse' }" :title="t('nav.browseTip')" @click="openBrowse">
-          <span class="ic">🔍</span>{{ t('nav.browse') }}
+          <span class="ic"><Icon name="search" :size="18" /></span>{{ t('nav.browse') }}
         </button>
         <button class="rail-item" :class="{ active: view === 'diag' }" :title="t('nav.diagTip')" @click="openDiagnose">
-          <span class="ic">🩺</span>{{ t('nav.diag') }}
+          <span class="ic"><Icon name="pulse" :size="18" /></span>{{ t('nav.diag') }}
           <span v-if="diagErrorCount > 0" class="rail-badge">{{ diagErrorCount }}</span>
         </button>
         <button class="rail-item" :class="{ active: view === 'translate' }" :title="t('nav.translateTip')" @click="openTranslate">
-          <span class="ic">🌐</span>{{ t('nav.translate') }}
+          <span class="ic"><Icon name="globe" :size="18" /></span>{{ t('nav.translate') }}
         </button>
         <button class="rail-item" :class="{ active: view === 'settings' }" :title="t('nav.settingsTip')" @click="view = 'settings'">
-          <span class="ic">⚙</span>{{ t('nav.settings') }}
+          <span class="ic"><Icon name="settings" :size="18" /></span>{{ t('nav.settings') }}
         </button>
       </div>
 
@@ -6428,7 +6433,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                 :title="t('browse.modeTrackedTip')"
                 @click="setBrowseMode('tracked')"
               >
-                ⭐ {{ t('browse.modeTracked') }}<span v-if="trackedCount"> · {{ trackedCount }}</span>
+                <Icon name="star" :size="13" /> {{ t('browse.modeTracked') }}<span v-if="trackedCount"> · {{ trackedCount }}</span>
               </n-button>
               <span class="toolbar-sep"></span>
               <n-input
@@ -6475,7 +6480,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                       loading="lazy"
                       @error="hideCover(mod.id)"
                     />
-                    <div v-else class="card-ph">🧩</div>
+                    <div v-else class="card-ph"><Icon name="puzzle" :size="26" /></div>
                     <span class="card-id mono">#{{ mod.id }}</span>
                     <span v-if="modInstalled(mod)" class="card-installed">{{ t('browse.installed') }}</span>
                     <button
@@ -6485,7 +6490,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                       :disabled="trackBusy === mod.id"
                       @click.stop="toggleTracked(mod)"
                     >
-                      {{ trackedIds.has(mod.id) ? '★' : '☆' }}
+                      <Icon :name="trackedIds.has(mod.id) ? 'star' : 'star-off'" :size="13" />
                     </button>
                   </div>
                   <div class="card-body">
@@ -6495,11 +6500,12 @@ function onGlobalKey(event: KeyboardEvent): void {
                     <div class="card-author">{{ mod.author ?? t('browse.unknownAuthor') }}{{ mod.version ? ` · ${mod.version}` : '' }}</div>
                     <div class="card-summary" :title="mod.summary ?? ''">{{ sumZhOf(mod.summary) || t('browse.noSummary') }}</div>
                     <div class="card-stats">
-                      <span>⬇ {{ fmtCount(mod.downloads) }}</span>
-                      <span>👍 {{ fmtCount(mod.endorsements) }}</span>
+                      <span><Icon name="download" :size="12" /> {{ fmtCount(mod.downloads) }}</span>
+                      <span><Icon name="thumbs-up" :size="12" /> {{ fmtCount(mod.endorsements) }}</span>
                       <div class="spacer"></div>
                       <n-button size="tiny" class="card-dl" @click.stop="openFileMenu(mod)">
-                        ⬇ {{ t('browse.downloadWord') }}{{ menuMod?.id === mod.id ? ' ▲' : ' ▼' }}
+                        <Icon name="download" :size="13" /> {{ t('browse.downloadWord') }}
+                        <Icon :name="menuMod?.id === mod.id ? 'chevron-up' : 'chevron-down'" :size="12" />
                       </n-button>
                     </div>
                   </div>
@@ -7009,7 +7015,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               :title="t('settings.tabSwitchTip', { name: t(tb.name) })"
               @click="pickTab(tb.key)"
             >
-              <span class="set-tab-ic">{{ tb.icon }}</span>
+              <span class="set-tab-ic"><Icon :name="tb.icon" :size="15" /></span>
               <span>{{ t(tb.name) }}</span>
               <span
                 v-if="setQuery.trim() && setOtherHits.some((h) => h.key === tb.key)"
@@ -7023,7 +7029,7 @@ function onGlobalKey(event: KeyboardEvent): void {
           <div v-if="setQuery.trim() && setOtherHits.length" class="set-hits">
             <span>{{ t('settings.otherHits') }}</span>
             <button v-for="h in setOtherHits" :key="h.key" class="set-hit" @click="pickTab(h.key)">
-              {{ h.icon }} {{ t(h.name) }}
+              <Icon :name="h.icon" :size="13" /> {{ t(h.name) }}
             </button>
           </div>
 
@@ -7034,7 +7040,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-block" v-show="setHit('语言 language 中文 english 英文')">
                 <div class="set-row col">
                   <div class="set-line">
-                    <span class="set-ic">🌐</span>
+                    <span class="set-ic"><Icon name="globe" :size="16" /></span>
                     <div class="set-main">
                       <div class="set-name">{{ t('settings.language.name') }}</div>
                       <div class="set-hint">{{ t('settings.language.hint') }}</div>
@@ -7056,7 +7062,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-group" v-show="setHit('启动 恢复 页面 窗口 托盘 开机 自启 后台')">{{ t('settings.group.launch') }}</div>
               <div class="set-block" v-show="setHit('启动 恢复 页面 窗口 托盘 开机 自启 后台')">
                 <div class="set-row" v-show="setHit('恢复 上次 页面 启动 位置')">
-                  <span class="set-ic">↩</span>
+                  <span class="set-ic"><Icon name="undo" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.restoreLastView') }}</div>
                     <div class="set-hint">
@@ -7073,7 +7079,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                   </div>
                 </div>
                 <div class="set-row" v-show="setHit('托盘 关闭 窗口 后台 下载')">
-                  <span class="set-ic">📌</span>
+                  <span class="set-ic"><Icon name="pin" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.trayOnClose') }}</div>
                     <div class="set-hint">
@@ -7091,7 +7097,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                 </div>
 
                 <div class="set-row" v-show="setHit('开机 自启 启动 登录 windows')">
-                  <span class="set-ic">🚀</span>
+                  <span class="set-ic"><Icon name="rocket" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.autoLaunch') }}</div>
                     <div class="set-hint">
@@ -7113,7 +7119,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-block" v-show="setHit('通知 位置 弹出 角落 测试')">
                 <div class="set-row col">
                   <div class="set-line">
-                    <span class="set-ic">🔔</span>
+                    <span class="set-ic"><Icon name="bell" :size="16" /></span>
                     <div class="set-main">
                       <div class="set-name">{{ t('settings.rows.notifyPos') }}</div>
                       <div class="set-hint">{{ t('settings.rows.notifyPosHint') }}</div>
@@ -7144,7 +7150,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-group" v-show="setHit('帮助 新手 引导 教程 怎么用')">{{ t('settings.group.help') }}</div>
               <div class="set-block" v-show="setHit('帮助 新手 引导 教程 怎么用')">
                 <div class="set-row" data-tour="tourEntry">
-                  <span class="set-ic">🎓</span>
+                  <span class="set-ic"><Icon name="graduation" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.tour') }}</div>
                     <div class="set-hint">
@@ -7167,7 +7173,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-block" v-show="setHit('主题 配色 色调 皮肤')">
                 <div class="set-row col">
                   <div class="set-line">
-                    <span class="set-ic">🎨</span>
+                    <span class="set-ic"><Icon name="palette" :size="16" /></span>
                     <div class="set-main">
                       <div class="set-name">{{ t('settings.rows.theme') }}</div>
                       <div class="set-hint">{{ t('settings.rows.themeHint') }}</div>
@@ -7193,7 +7199,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-block" v-show="setHit('壁纸 背景 可见度 不透明度 纯色 图片')">
                 <div class="set-row col">
                   <div class="set-line">
-                    <span class="set-ic">🌄</span>
+                    <span class="set-ic"><Icon name="wallpaper" :size="16" /></span>
                     <div class="set-main">
                       <div class="set-name">{{ t('settings.rows.bg') }}</div>
                       <div class="set-hint">{{ t('settings.rows.bgHint') }}</div>
@@ -7220,7 +7226,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                 </div>
 
                 <div class="set-row" v-show="setHit('背景 可见度 不透明度 深浅')">
-                  <span class="set-ic">🌗</span>
+                  <span class="set-ic"><Icon name="moon" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.bgOpacity') }}</div>
                     <div class="set-hint">{{ t('settings.rows.bgOpacityHint') }}</div>
@@ -7245,7 +7251,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-block" v-show="setHit('缩放 界面 字号 大小')">
                 <div class="set-row col">
                   <div class="set-line">
-                    <span class="set-ic">🔍</span>
+                    <span class="set-ic"><Icon name="search" :size="16" /></span>
                     <div class="set-main">
                       <div class="set-name">{{ t('settings.rows.scale') }}</div>
                       <div class="set-hint">{{ t('settings.rows.scaleHint') }}</div>
@@ -7271,7 +7277,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-group" v-show="setHit('模组 更新 检查 启动 配额 版本')">{{ t('settings.group.modsUpdate') }}</div>
               <div class="set-block" v-show="setHit('模组 更新 检查 启动 配额 版本')">
                 <div class="set-row" v-show="setHit('模组 更新 检查 启动 配额 自动')">
-                  <span class="set-ic">🔄</span>
+                  <span class="set-ic"><Icon name="refresh" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.checkUpdateOnStart') }}</div>
                     <div class="set-hint">
@@ -7292,7 +7298,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-group" v-show="setHit('游戏 目录 路径 更换')">{{ t('settings.group.gameDir') }}</div>
               <div class="set-block" v-show="setHit('游戏 目录 路径 更换')">
                 <div class="set-row">
-                  <span class="set-ic">🎮</span>
+                  <span class="set-ic"><Icon name="gamepad" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.gameDir') }}</div>
                     <div class="set-hint mono">{{ settings?.gamePath || t('settings.rows.gameDirEmpty') }}</div>
@@ -7309,7 +7315,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-group" v-show="setHit('关联 n网 编号 补全 链接 搜索')">{{ t('settings.group.netLink') }}</div>
               <div class="set-block" v-show="setHit('关联 n网 编号 补全 链接 搜索')">
                 <div class="set-row">
-                  <span class="set-ic">🔗</span>
+                  <span class="set-ic"><Icon name="link" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.autoLink') }}</div>
                     <div class="set-hint">
@@ -7334,7 +7340,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-group" v-show="setHit('中文名 数据库 资料库 规则 规则包 社区 排序 冲突 依赖 导入 移除')">{{ t('settings.group.dataSource') }}</div>
               <div class="set-block" v-show="setHit('中文名 数据库 资料库 规则 规则包 社区 排序 冲突 依赖 导入 移除')">
                 <div class="set-row">
-                  <span class="set-ic">📚</span>
+                  <span class="set-ic"><Icon name="book" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.modDb') }}</div>
                     <div class="set-hint">
@@ -7365,7 +7371,7 @@ function onGlobalKey(event: KeyboardEvent): void {
 
               <div class="set-block" v-show="setHit('规则 规则包 社区 排序 冲突 依赖 导入 移除')">
                 <div class="set-row">
-                  <span class="set-ic">🧩</span>
+                  <span class="set-ic"><Icon name="puzzle" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.rulesPack') }}</div>
                     <div class="set-hint">
@@ -7406,7 +7412,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-block" v-show="setHit('nexus 账号 配额 会员 密钥 每小时 每天')">
                 <div class="set-row col">
                   <div class="set-line">
-                    <span class="set-ic">🔑</span>
+                    <span class="set-ic"><Icon name="key" :size="16" /></span>
                     <div class="set-main">
                       <div class="set-name">{{ t('settings.rows.nexusAccount') }}</div>
                       <div class="set-hint">
@@ -7481,7 +7487,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-group" v-show="setHit('翻译 引擎 缓存 语言 有道 离线')">{{ t('settings.group.translate') }}</div>
               <div class="set-block" v-show="setHit('翻译 引擎 缓存 语言 有道 离线')">
                 <div class="set-row">
-                  <span class="set-ic">🌐</span>
+                  <span class="set-ic"><Icon name="globe" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.translate') }}</div>
                     <div class="set-hint">
@@ -7537,7 +7543,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-block" v-show="setHit('磁盘 空间 占用 容量 剩余')">
                 <div class="set-row col">
                   <div class="set-line">
-                    <span class="set-ic">💾</span>
+                    <span class="set-ic"><Icon name="save" :size="16" /></span>
                     <div class="set-main">
                       <div class="set-name">{{ diskInfo ? t('settings.rows.diskDrive', { drive: diskInfo.drive }) : t('settings.rows.disk') }}</div>
                       <div class="set-hint">
@@ -7589,7 +7595,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-group" v-show="setHit('回收站 旧版本 清理 删除 恢复')">{{ t('settings.group.trash') }}</div>
               <div class="set-block" v-show="setHit('回收站 旧版本 清理 删除 恢复')">
                 <div class="set-row">
-                  <span class="set-ic">🗑</span>
+                  <span class="set-ic"><Icon name="trash" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.trash') }}</div>
                     <div class="set-hint">{{ t('settings.rows.trashHint') }}</div>
@@ -7636,7 +7642,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-group">{{ t('settings.group.version') }}</div>
               <div class="set-block">
                 <div class="set-row">
-                  <span class="set-ic">🔖</span>
+                  <span class="set-ic"><Icon name="bookmark" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">Darktide Forge {{ appInfo?.appVersion ?? appVersion }}</div>
                     <div class="set-hint">
@@ -7646,7 +7652,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                   </div>
                 </div>
                 <div class="set-row">
-                  <span class="set-ic">🧬</span>
+                  <span class="set-ic"><Icon name="flask" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.env') }}</div>
                     <div class="set-hint mono">
@@ -7659,7 +7665,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-group">{{ t('settings.group.update') }}</div>
               <div class="set-block">
                 <div class="set-row">
-                  <span class="set-ic">⬆</span>
+                  <span class="set-ic"><Icon name="arrow-up" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.update') }}</div>
                     <div class="set-hint">
@@ -7677,14 +7683,14 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-group">{{ t('settings.group.data') }}</div>
               <div class="set-block">
                 <div class="set-row">
-                  <span class="set-ic">📁</span>
+                  <span class="set-ic"><Icon name="folder" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.dataDir') }}</div>
                     <div class="set-hint mono">{{ appInfo?.userData ?? t('settings.rows.reading') }}</div>
                   </div>
                 </div>
                 <div class="set-row">
-                  <span class="set-ic">📜</span>
+                  <span class="set-ic"><Icon name="scroll" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.logs') }}</div>
                     <div class="set-hint mono">{{ appInfo?.logs ?? t('settings.rows.reading') }}</div>
@@ -7700,21 +7706,21 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-group" v-show="setHit('许可 声明 商标 第三方 非官方 版权')">{{ t('settings.group.legal') }}</div>
               <div class="set-block" v-show="setHit('许可 声明 商标 第三方 非官方 版权')">
                 <div class="set-row">
-                  <span class="set-ic">⚖</span>
+                  <span class="set-ic"><Icon name="scale" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.unofficial') }}</div>
                     <div class="set-hint">{{ t('settings.rows.unofficialHint') }}</div>
                   </div>
                 </div>
                 <div class="set-row">
-                  <span class="set-ic">📄</span>
+                  <span class="set-ic"><Icon name="file" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.license') }}</div>
                     <div class="set-hint">{{ t('settings.rows.licenseHint') }}</div>
                   </div>
                 </div>
                 <div class="set-row">
-                  <span class="set-ic">🧩</span>
+                  <span class="set-ic"><Icon name="puzzle" :size="16" /></span>
                   <div class="set-main">
                     <div class="set-name">{{ t('settings.rows.thirdParty') }}</div>
                     <div class="set-hint">{{ t('settings.rows.thirdPartyHint') }}</div>
@@ -7730,8 +7736,13 @@ function onGlobalKey(event: KeyboardEvent): void {
             <div class="page-title">{{ pageTitle }}</div>
             <div class="page-desc" :title="settings?.gamePath || ''">{{ settings?.gamePath }}</div>
             <div class="spacer"></div>
-            <n-button @click="chooseGameDir" data-tour="gamedir">{{ t('installed.changeDir') }}</n-button>
-            <n-button :disabled="loading" @click="refresh">{{ loading ? t('installed.scanning') : '↻ ' + t('installed.rescan') }}</n-button>
+            <n-button @click="chooseGameDir" data-tour="gamedir">
+              <Icon name="folder" :size="14" /> {{ t('installed.changeDir') }}
+            </n-button>
+            <n-button :disabled="loading" @click="refresh">
+              <Icon name="refresh" :size="14" />
+              {{ loading ? t('installed.scanning') : t('installed.rescan') }}
+            </n-button>
             <!-- 模组总开关 + 启动游戏：mod 要先给 bundle 打补丁才会加载，这个开关就是那道总闸 -->
             <div class="launch-group">
               <label
@@ -7756,7 +7767,8 @@ function onGlobalKey(event: KeyboardEvent): void {
                 :title="launchTip"
                 @click="launchGame"
               >
-                {{ launchBusy ? t('installed.launching') : '▶ ' + t('installed.launch') }}
+                <Icon name="play" :size="14" />
+                {{ launchBusy ? t('installed.launching') : t('installed.launch') }}
               </n-button>
               <!-- 跳过启动器：只影响这个按钮的启动方式，不改游戏文件，所以放在按钮旁边随手可切 -->
               <label
@@ -7821,13 +7833,13 @@ function onGlobalKey(event: KeyboardEvent): void {
                   :type="viewMode === 'list' ? 'primary' : 'default'"
                   :title="t('installed.tipViewList')"
                   @click="setViewMode('list')"
-                >☰</n-button>
+                ><Icon name="list" :size="14" /></n-button>
                 <n-button
                   size="tiny"
                   :type="viewMode === 'card' ? 'primary' : 'default'"
                   :title="t('installed.tipViewCard')"
                   @click="setViewMode('card')"
-                >▦</n-button>
+                ><Icon name="cards" :size="14" /></n-button>
               </div>
               <span v-if="probe && !probe.hasBundlePatch" class="badge err">{{ t('installed.notPatched') }}</span>
               <span v-else-if="probe?.ok" class="badge ok">{{ t('installed.envOk') }}</span>
@@ -7837,7 +7849,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                 :title="t('installed.autoLinkTip')"
                 @click="autoFillLinks"
               >
-                🔗 {{ autoLinkBusy ? t('installed.autoLinking') : t('installed.autoLink') }}
+                <Icon name="link" :size="14" /> {{ autoLinkBusy ? t('installed.autoLinking') : t('installed.autoLink') }}
               </n-button>
               <n-button size="tiny"
                 data-tour="check"
@@ -7845,9 +7857,12 @@ function onGlobalKey(event: KeyboardEvent): void {
                 :title="updateNote ?? t('installed.checkTip')"
                 @click="checkUpdates(false)"
               >
-                {{ updateBusy ? (updateProgress ? t('installed.checkingN', { done: updateProgress.done, total: updateProgress.total }) : t('installed.checking')) : '↻ ' + t('installed.checkUpdates') }}
+                <Icon name="refresh" :size="14" />
+                {{ updateBusy ? (updateProgress ? t('installed.checkingN', { done: updateProgress.done, total: updateProgress.total }) : t('installed.checking')) : t('installed.checkUpdates') }}
               </n-button>
-              <n-button type="primary" :title="t('installed.installTip')" data-tour="install" @click="startInstall">＋ {{ t('installed.install') }}</n-button>
+              <n-button type="primary" :title="t('installed.installTip')" data-tour="install" @click="startInstall">
+                <Icon name="download" :size="14" /> {{ t('installed.install') }}
+              </n-button>
             </div>
 
             <!-- 勾选后浮出来的批量操作条：只对当前筛选可见的模组生效 -->
@@ -7870,7 +7885,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <n-button size="tiny" :disabled="bulkBusy" :title="t('installed.bulkEnableTip')" @click="bulkToggle(true)">{{ t('installed.bulk.enable') }}</n-button>
               <n-button size="tiny" :disabled="bulkBusy" :title="t('installed.bulkDisableTip')" @click="bulkToggle(false)">{{ t('installed.bulk.disable') }}</n-button>
               <n-button size="tiny" type="error" :disabled="bulkBusy" :title="t('installed.bulkUninstallTip')" @click="bulkUninstall">
-                🗑 {{ bulkBusy ? t('installed.bulk.busy') : t('installed.bulk.uninstall') }}
+                <Icon name="trash" :size="13" /> {{ bulkBusy ? t('installed.bulk.busy') : t('installed.bulk.uninstall') }}
               </n-button>
               <span class="bulk-sep"></span>
               <n-select
@@ -7952,7 +7967,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                 :title="sortKey ? (sortDir === 'asc' ? t('installed.sortAscTip') : t('installed.sortDescTip')) : t('installed.sortPickTip')"
                 @click="flipSortDir"
               >
-                {{ sortDir === 'asc' ? '↑' : '↓' }}
+                <Icon :name="sortDir === 'asc' ? 'arrow-up' : 'arrow-down'" :size="14" />
               </n-button>
               <n-button size="tiny" v-if="hasActiveFilter" :title="t('installed.clearFiltersTip')" @click="resetFilters">{{ t('installed.clearFilters') }}</n-button>
             </div>
@@ -7977,7 +7992,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                     :title="t('installed.tipSortName')"
                     @click="toggleSort('name')"
                   >
-                    {{ t('installed.colMod') }}<span class="sort-mark">{{ sortMark('name') }}</span>
+                    {{ t('installed.colMod') }}<span class="sort-mark"><Icon :name="sortMark('name')" :size="11" /></span>
                   </div>
                   <div class="col-flags" :title="t('installed.colFlagsTip')">{{ t('installed.colFlags') }}</div>
                   <div
@@ -7986,7 +8001,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                     :title="t('installed.tipColCurrent')"
                     @click="toggleSort('version')"
                   >
-                    {{ t('installed.colCurrent') }}<span class="sort-mark">{{ sortMark('version') }}</span>
+                    {{ t('installed.colCurrent') }}<span class="sort-mark"><Icon :name="sortMark('version')" :size="11" /></span>
                   </div>
                   <div class="col-latest" :title="t('installed.tipColLatest')">{{ t('installed.colLatest') }}</div>
                   <div
@@ -7995,7 +8010,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                     :title="t('installed.tipSortAuthor')"
                     @click="toggleSort('author')"
                   >
-                    {{ t('installed.colAuthor') }}<span class="sort-mark">{{ sortMark('author') }}</span>
+                    {{ t('installed.colAuthor') }}<span class="sort-mark"><Icon :name="sortMark('author')" :size="11" /></span>
                   </div>
                   <div
                     class="th-sort"
@@ -8003,7 +8018,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                     :title="t('installed.tipSortOrder')"
                     @click="toggleSort('order')"
                   >
-                    {{ t('installed.colOrder') }}<span class="sort-mark">{{ sortMark('order') }}</span>
+                    {{ t('installed.colOrder') }}<span class="sort-mark"><Icon :name="sortMark('order')" :size="11" /></span>
                   </div>
                   <div
                     class="th-sort col-size"
@@ -8011,7 +8026,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                     :title="t('installed.tipSortSize')"
                     @click="toggleSort('size')"
                   >
-                    {{ t('installed.colSize') }}<span class="sort-mark">{{ sortMark('size') }}</span>
+                    {{ t('installed.colSize') }}<span class="sort-mark"><Icon :name="sortMark('size')" :size="11" /></span>
                   </div>
                   <div>{{ t('installed.colActions') }}</div>
                 </div>
@@ -8046,7 +8061,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                     <div class="modcell">
                       <div class="thumb">
                         <img v-if="covers[mod.folder]" :src="covers[mod.folder]" alt="" loading="lazy" />
-                        <template v-else>🧩</template>
+                        <template v-else><Icon name="puzzle" :size="18" /></template>
                       </div>
                       <div style="min-width: 0">
                         <div class="modname" :title="displayNameTip(mod)">
@@ -8068,9 +8083,9 @@ function onGlobalKey(event: KeyboardEvent): void {
                     </div>
                     <!-- 状态标记：缺前置 / 需前移 / 过时 / 有更新 / 未关联，具体原因在 tooltip 里 -->
                     <div class="col-flags">
-                      <span v-for="flag in flagsOf(mod.folder)" :key="flag.icon" class="flag" :title="flag.title">{{
-                        flag.icon
-                      }}</span>
+                      <span v-for="flag in flagsOf(mod.folder)" :key="flag.icon" class="flag" :title="flag.title">
+                        <Icon :name="flag.icon" :size="14" />
+                      </span>
                       <span v-if="flagsOf(mod.folder).length === 0" class="dim">—</span>
                     </div>
                     <div class="mono col-version">
@@ -8112,7 +8127,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                         更新
                       </n-button>
                       <n-button size="tiny" :title="t('installed.editTip')" @click="openEdit(mod)">{{ t('installed.detail.edit') }}</n-button>
-                      <button class="row-more" :title="t('installed.moreTip')" @click="openCtxMenuAt($event, mod)">⋯</button>
+                      <button class="row-more" :title="t('installed.moreTip')" @click="openCtxMenuAt($event, mod)"><Icon name="more" :size="14" /></button>
                     </div>
                   </div>
                   <!-- 引导演示行：列表空着的时候顶上来，让第 4 步有东西可指；纯展示不可操作 -->
@@ -8121,7 +8136,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                       <div><n-checkbox size="small" :checked="false" disabled /></div>
                       <div><n-switch size="small" :value="true" disabled /></div>
                       <div class="modcell">
-                        <div class="thumb">🧩</div>
+                        <div class="thumb"><Icon name="puzzle" :size="18" /></div>
                         <div style="min-width: 0">
                           <div class="modname"><span class="tour-demo-tag">{{ t('tour.demoTag') }}</span>{{ row.name }}</div>
                           <div class="folder"><span class="folder-path">mods/{{ row.folder }}</span></div>
@@ -8138,7 +8153,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                       <div class="dim col-size">{{ fmtBytes(row.bytes) }}</div>
                       <div class="row-actions">
                         <n-button size="tiny" disabled>{{ t('installed.detail.edit') }}</n-button>
-                        <button class="row-more" disabled>⋯</button>
+                        <button class="row-more" disabled><Icon name="more" :size="14" /></button>
                       </div>
                     </div>
                   </template>
@@ -8161,7 +8176,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                 >
                   <div class="mcover">
                     <img v-if="covers[mod.folder]" :src="covers[mod.folder]" alt="" loading="lazy" />
-                    <span v-else class="mcover-ph">🧩</span>
+                    <span v-else class="mcover-ph"><Icon name="puzzle" :size="26" /></span>
                     <span
                       class="mver mono"
                       :class="{ 'mver-hand': isOverridden(mod, 'version') }"
@@ -8234,7 +8249,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                         @click="openLightbox(covers[selectedMod.folder])"
                       >
                         <img v-if="covers[selectedMod.folder]" :src="covers[selectedMod.folder]" alt="" />
-                        <span v-else class="cover-hero-empty">🧩</span>
+                        <span v-else class="cover-hero-empty"><Icon name="puzzle" :size="40" /></span>
                       </div>
                       <div class="cover-text">
                         <h2 :title="displayNameTip(selectedMod)">
@@ -8423,22 +8438,21 @@ function onGlobalKey(event: KeyboardEvent): void {
                 :title="t('order.jumpIssueTip')"
                 @click="jumpToNextIssue"
               >
-                {{ t('order.jumpIssue', { n: issues.length }) }}
+                <Icon name="alert" :size="13" /> {{ t('order.jumpIssue', { n: issues.length }) }}
               </n-button>
               <n-button size="tiny"
-               
                 :disabled="sortBusy || orderMods.length < 2"
                 :title="t('order.sortTip')"
                 @click="openAutoSort"
               >
-                {{ sortBusy ? t('order.sorting') : t('order.autoSort') }}
+                <Icon name="order" :size="13" /> {{ sortBusy ? t('order.sorting') : t('order.autoSort') }}
               </n-button>
             </div>
 
             <div class="order-grid">
               <div class="order-list">
                 <div class="order-hint">
-                  {{ t('order.hintPrefix') }} <span class="drag-handle demo">⠿</span> {{ t('order.hintSuffix') }}
+                  {{ t('order.hintPrefix') }} <span class="drag-handle demo"><Icon name="drag" :size="13" /></span> {{ t('order.hintSuffix') }}
                 </div>
 
                 <!-- 多选后浮出来的批量条：拖动是整组搬，这里补上批量启停 -->
@@ -8481,7 +8495,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                     :title="t('order.checkTip')"
                     @click.stop="toggleOrderPick(entry.name)"
                   />
-                  <span class="drag-handle" :title="t('order.dragTip')">⠿</span>
+                  <span class="drag-handle" :title="t('order.dragTip')"><Icon name="drag" :size="13" /></span>
                   <span class="idx">{{ String(i + 1).padStart(2, '0') }}</span>
                   <!-- 图标和已安装页同一份封面缓存：顺序页一屏几十行，只靠名字确实难认 -->
                   <div class="thumb">
@@ -8492,7 +8506,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                       loading="lazy"
                       draggable="false"
                     />
-                    <span v-else>🧩</span>
+                    <span v-else><Icon name="puzzle" :size="18" /></span>
                   </div>
                   <div class="oname">
                     <div class="n" :title="zhNameOf(entry.name) ? t('installed.detail.origName', { name: entry.name }) : undefined">
@@ -8502,20 +8516,20 @@ function onGlobalKey(event: KeyboardEvent): void {
                         class="orow-issue"
                         :title="issuesOfName(entry.name).map((x) => x.message).join('\n')"
                       >
-                        ⚠ {{ issuesOfName(entry.name).length }}
+                        <Icon name="alert" :size="12" /> {{ issuesOfName(entry.name).length }}
                       </span>
                     </div>
                     <div class="f">mods/{{ entry.name }}</div>
                   </div>
                   <div class="grow"></div>
                   <div class="omove">
-                    <button :disabled="i === 0 || rowBusy" :title="t('order.moveUp')" @click.stop="moveBy(entry.name, -1)">↑</button>
+                    <button :disabled="i === 0 || rowBusy" :title="t('order.moveUp')" @click.stop="moveBy(entry.name, -1)"><Icon name="chevron-up" :size="13" /></button>
                     <button
                       :disabled="i === orderMods.length - 1 || rowBusy"
                       :title="t('order.moveDown')"
                       @click.stop="moveBy(entry.name, 1)"
                     >
-                      ↓
+                      <Icon name="chevron-down" :size="13" />
                     </button>
                   </div>
                   <n-switch
@@ -8531,27 +8545,27 @@ function onGlobalKey(event: KeyboardEvent): void {
                     :options="ORDER_ROW_MENU"
                     @select="(key: string) => onOrderRowMenu(key, entry)"
                   >
-                    <button class="row-more" :title="t('order.moreTip')" @click.stop>⋯</button>
+                    <button class="row-more" :title="t('order.moreTip')" @click.stop><Icon name="more" :size="14" /></button>
                   </n-dropdown>
                 </div>
                 <!-- 引导演示行：顺序为空时顶上来，让第 6 步的拖动说明有行可指 -->
                 <template v-if="tourDemoOrder">
                   <div v-for="(row, i) in TOUR_DEMO_ORDER" :key="`demo-${row.folder}`" class="orow tour-demo" aria-hidden="true">
                     <n-checkbox size="small" :checked="false" disabled />
-                    <span class="drag-handle">⠿</span>
+                    <span class="drag-handle"><Icon name="drag" :size="13" /></span>
                     <span class="idx">{{ String(i + 1).padStart(2, '0') }}</span>
-                    <div class="thumb"><span>🧩</span></div>
+                    <div class="thumb"><span><Icon name="puzzle" :size="16" /></span></div>
                     <div class="oname">
                       <div class="n"><span class="tour-demo-tag">{{ t('tour.demoTag') }}</span>{{ row.name }}</div>
                       <div class="f">mods/{{ row.folder }}</div>
                     </div>
                     <div class="grow"></div>
                     <div class="omove">
-                      <button disabled>↑</button>
-                      <button disabled>↓</button>
+                      <button disabled><Icon name="chevron-up" :size="13" /></button>
+                      <button disabled><Icon name="chevron-down" :size="13" /></button>
                     </div>
                     <n-switch size="small" :value="true" disabled />
-                    <button class="row-more" disabled>⋯</button>
+                    <button class="row-more" disabled><Icon name="more" :size="14" /></button>
                   </div>
                 </template>
                 <div v-if="orderMods.length === 0 && !tourDemoOrder" class="empty" style="height: 200px">
@@ -9084,7 +9098,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                       :disabled="!item.canInstall"
                       @update:checked="(v: boolean) => (item.chosen = v)"
                     />
-                    <span v-else class="loader-ic">⚙</span>
+                    <span v-else class="loader-ic"><Icon name="settings" :size="13" /></span>
                     <div class="grow" style="min-width: 0">
                       <div class="brow-name">
                         <span>{{ item.archiveName }}</span>
@@ -9181,7 +9195,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               data-sub="tag"
               @click.stop="onCtxSubClick('tag', $event)"
             >
-              {{ t('ctx.addTag') }} <span class="ctx-more">▸</span>
+              {{ t('ctx.addTag') }} <span class="ctx-more"><Icon name="chevron-right" :size="10" /></span>
             </button>
             <button
               class="ctx-item has-sub"
@@ -9190,7 +9204,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               :disabled="tagOptionsOf(ctxTargets()).length === 0"
               @click.stop="onCtxSubClick('untag', $event)"
             >
-              {{ t('ctx.removeTag') }} <span class="ctx-more">▸</span>
+              {{ t('ctx.removeTag') }} <span class="ctx-more"><Icon name="chevron-right" :size="10" /></span>
             </button>
             <div class="ctx-sep"></div>
             <button class="ctx-item" @click="ctxOpenFolder">{{ t('ctx.openFolder') }}</button>
@@ -9271,7 +9285,7 @@ function onGlobalKey(event: KeyboardEvent): void {
         <!-- 拖拽提示：pointer-events 必须关掉，否则 drop 事件落在遮罩上而不是窗口 -->
         <div v-if="dragging" class="drop-mask">
           <div class="drop-box">
-            <div class="drop-ic">📦</div>
+            <div class="drop-ic"><Icon name="package" :size="30" /></div>
             <div class="drop-title">{{ t('drop.title') }}</div>
             <div class="drop-sub">{{ t('drop.sub') }}</div>
           </div>
