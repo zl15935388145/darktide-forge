@@ -34,6 +34,14 @@ const api = {
   openGameFolder: () => ipcRenderer.invoke('game:openFolder'),
   /** 社区规则检查：过时模组、互斥冲突、缺必装、必须排最前的没排前面 */
   rulesFindings: () => ipcRenderer.invoke('rules:findings'),
+  /** 规则包状态：导没导入、版本、各类条数 */
+  rulesStatus: () => ipcRenderer.invoke('rules:status'),
+  /** 导入规则包；带路径时直接用（拖文件），不带就弹对话框 */
+  rulesImport: (file?: string) => ipcRenderer.invoke('rules:import', file),
+  /** 移除本机规则包 */
+  rulesClear: () => ipcRenderer.invoke('rules:clear'),
+  /** 在浏览器里打开上游规则文件页面（程序不代为下载） */
+  rulesOpenSource: () => ipcRenderer.invoke('rules:openSource'),
   /** 裁掉指向已不存在模组的本地缓存条目（手填信息 / N 网元数据 / 封面） */
   pruneOrphanCaches: () => ipcRenderer.invoke('cache:prune'),
   /** 把「必须排最前」的模组整体前置 */

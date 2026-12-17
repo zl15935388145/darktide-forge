@@ -100,6 +100,8 @@ export interface DiagnoseFacts {
   dmfRegistered: boolean;
   /** 社区规则表版本（显示在检查详情里，方便对「我这条规则怎么没生效」有据可查） */
   ruleVersion: string;
+  /** 规则包有没有导入。没导入时下面四个计数全是 0，但那不代表「没问题」，而是「没查」 */
+  rulesLoaded: boolean;
   /** 装了但过时的模组个数 */
   ruleObsolete: number;
   /** 同时启用着的互斥模组对数 */
@@ -438,6 +440,19 @@ export function checkDiagnose(facts: DiagnoseFacts): DiagnoseResult {
           .join('，'),
         fix: '这些在本页下面「社区规则检查」里，每一条都有一键禁用 / 去 N 网搜 / 移到最前的按钮。',
         action: { kind: 'goto', label: '回本页看社区规则', view: 'order', key: 'gotoRules' },
+      });
+    } else if (!facts.rulesLoaded) {
+      // 没导入规则包 ≠ 检查通过。这里必须单独报一条，否则用户看到「社区规则检查通过」会以为真查过了
+      add({
+        id: 'rules',
+        group: 'mods',
+        status: 'info',
+        key: 'rulesOff',
+        title: '社区规则表还没导入',
+        detail:
+          '过时模组、互斥冲突、必装前置这几类检查要靠一份社区维护的规则表。程序不附带它，需要你自己从上游取回 JSON 再导入。',
+        fix: '设置 → 账号 → 数据源 → 社区规则包，点「去上游拿」在浏览器里取回 JSON，再用「导入规则包」选进来。',
+        action: { kind: 'goto', label: '去导入规则包', view: 'settings', key: 'gotoRulesPack' },
       });
     } else if (facts.modCount > 0) {
       add({

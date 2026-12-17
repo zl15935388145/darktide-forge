@@ -37,7 +37,7 @@ import {
   readTextFile,
 } from '../core/loadOrder.ts';
 import { autoSortMods } from '../core/autoOrder.ts';
-import { builtinRules, mandatoryHead, orderPairs, ruleFindings } from '../core/modRules.ts';
+import { activeRules, mandatoryHead, orderPairs, parseRules, ruleFindings, setActiveRules, type DarktideRules } from '../core/modRules.ts';
 import { isSafeFolderName, probeGame, readModInfo, scanMods } from '../core/scanMods.ts';
 import { checkDependencies, dependencyMapOf } from '../core/deps.ts';
 import { checkDiagnose, formatDiagnoseReport } from '../core/diagnose.ts';
@@ -222,6 +222,94 @@ function settingsFile(): string {
 function describeError(err: unknown): string {
   if (err instanceof Error) return err.message;
   return typeof err === 'string' ? err : '未知错误';
+}
+
+// ---------- 社区规则包（用户自己导入，不随程序分发） ----------
+
+/** 本机规则包：解析后的规则表 + 来源信息 */
+interface RulesStore {
+  version: string;
+  importedAt: number;
+  source: string;
+  rules: DarktideRules;
+}
+
+const rulesFile = (): string => join(app.getPath('userData'), 'community-rules.json');
+let rulesStoreCache: RulesStore | null | undefined;
+
+/** 界面上要显示的状态：导没导入、版本、各类规则条数 */
+function rulesStatusOf(store: RulesStore | null): {
+  ok: true;
+  imported: boolean;
+  version: string;
+  importedAt: number;
+  source: string;
+  counts: { obsolete: number; mandatory: number; orderRules: number; conflicts: number; dependencies: number };
+} {
+  if (!store) {
+    return {
+      ok: true,
+      imported: false,
+      version: '',
+      importedAt: 0,
+      source: '',
+      counts: { obsolete: 0, mandatory: 0, orderRules: 0, conflicts: 0, dependencies: 0 },
+    };
+  }
+  const r = store.rules;
+  return {
+    ok: true,
+    imported: true,
+    version: store.version,
+    importedAt: store.importedAt,
+    source: store.source,
+    counts: {
+      obsolete: r.obsolete_mods.length,
+      mandatory: r.mandatory_order.length,
+      orderRules: r.load_order.length,
+      conflicts: r.incompatible_pairs.length,
+      dependencies: r.dependencies.length,
+    },
+  };
+}
+
+/**
+ * 读本机那份规则包并设为当前生效的规则表。
+ *
+ * 每次调用都先看缓存：诊断、排序、规则页三处都会调它，没必要反复读盘。
+ * 文件不存在、不是 JSON、字段全丢 —— 一律当作「没导入」，退回空表。
+ */
+async function loadRulesStore(): Promise<RulesStore | null> {
+  if (rulesStoreCache !== undefined) return rulesStoreCache;
+  const raw = await readTextFile(rulesFile());
+  if (!raw) {
+    rulesStoreCache = null;
+    setActiveRules(null);
+    return null;
+  }
+  try {
+    const saved = JSON.parse(raw) as Partial<RulesStore>;
+    const parsed = parseRules(saved?.rules);
+    if (!parsed.ok) {
+      rulesStoreCache = null;
+      setActiveRules(null);
+      return null;
+    }
+    const store: RulesStore = {
+      version: parsed.rules.version,
+      importedAt: typeof saved.importedAt === 'number' ? saved.importedAt : 0,
+      source: typeof saved.source === 'string' ? saved.source : '',
+      rules: parsed.rules,
+    };
+    rulesStoreCache = store;
+    setActiveRules(store.rules);
+    return store;
+  } catch {
+    // 文件坏了就当没导入：界面上会提示重新导入，不能因此让程序起不来
+    rulesStoreCache = null;
+    setActiveRules(null);
+    return null;
+  }
 }
 
 async function loadSettings(): Promise<Settings> {
@@ -1243,7 +1331,9 @@ async function collectDiagnoseFacts(): Promise<{ facts: DiagnoseFacts; result: D
 
   // 社区规则：过时 / 互斥 / 缺必装 / 必装没排前面。这四项在依赖页有详情和按钮，
   // 诊断页只报个数，让用户知道「还有一类问题在别的页」。
-  const ruleSet = builtinRules();
+  // 规则包是用户自己导入的，没导入时是一张空表，这一组自然全是 0。
+  await loadRulesStore();
+  const ruleSet = activeRules();
   const ruleFolders = (scan?.list ?? []).map((m) => m.folder);
   const ruleFound = ruleFindings(
     ruleSet,
@@ -1286,7 +1376,8 @@ async function collectDiagnoseFacts(): Promise<{ facts: DiagnoseFacts; result: D
     dmfRegistered: (scan?.state.entries ?? []).some(
       (e) => e.kind === 'mod' && e.name.toLowerCase() === 'dmf',
     ),
-    ruleVersion: ruleSet.version,
+    ruleVersion: ruleSet.version === '0' ? '' : ruleSet.version,
+    rulesLoaded: ruleSet.version !== '0',
     ruleObsolete: ruleFound.obsolete.length,
     ruleConflicts: ruleFound.conflicts.length,
     ruleMissingRequired: ruleFound.missingRequired.length,
@@ -1800,8 +1891,10 @@ function registerIpc(): void {
     }));
 
     // 社区规则表也参与排序：.mod 里没写的先后（谁必须在谁前面）由它补，
-    // 必装那批（含 dmf）直接钉在最前面 —— 它们的顺序是硬规定，不该让算法去猜
-    const rules = builtinRules();
+    // 必装那批（含 dmf）直接钉在最前面 —— 它们的顺序是硬规定，不该让算法去猜。
+    // 用户没导入规则包时这里是一张空表：排序照 .mod 自己声明的约束走，只是少了社区那层。
+    await loadRulesStore();
+    const rules = activeRules();
     const folders = scan.list.map((m) => m.folder);
     const plan = autoSortMods(names, nodes, orderPairs(rules), mandatoryHead(rules, folders));
     const stats = {
@@ -1810,6 +1903,9 @@ function registerIpc(): void {
       pinned: plan.pinned ?? [],
       declared: plan.declared,
       declarers: plan.declarers,
+      // 前端拿它决定要不要在结果面板上提示「这次没用到社区规则」
+      rulesLoaded: rules.version !== '0',
+      rulesVersion: rules.version === '0' ? '' : rules.version,
     };
 
     if (!plan.ok) {
@@ -1831,25 +1927,36 @@ function registerIpc(): void {
   ipcMain.handle('order:disableAll', async () => editOrder('全部禁用', (text) => disableAll(text)));
 
   /**
-   * 一键修复顺序文件：三个任务对应三条最常见的「诊断里写了一段话，让你自己去改」。
-   *
-   * - missing：删掉指向不存在目录的行（模组被删了，顺序没同步）
-   * - unlisted：把磁盘上有、文件里没的目录追加进去（装了模组但没生效）
-   * - create：文件根本不存在时，按磁盘现状生成一份
-   *
-   * 走 applyEdit / writeFileAtomic，落盘前留 .bak，改坏了能捞回来。
-   */
-  /**
    * 社区规则检查：过时模组 / 互斥冲突 / 缺必装 / 必须排最前的没排前面。
    *
-   * 规则表随程序分发（src/core/data/darktide-rules.ts），不需要用户导入 ——
-   * 它是社区维护的「大家都这么装」的共识，和用户自己的 mod_database 是两回事。
+   * 规则包由用户自己导入（设置 → 账号 → 社区规则包），程序不内嵌、不随包分发。
+   * 没导入时返回 rulesLoaded: false 和一堆空结果，界面据此显示「去导入」的入口，
+   * 而不是整块消失让用户以为没这个功能。
    */
   ipcMain.handle('rules:findings', async () => {
     const { gamePath } = await loadSettings();
-    const rules = builtinRules();
+    await loadRulesStore();
+    const rules = activeRules();
+    const loaded = rules.version !== '0';
+    const emptyFindings = {
+      obsolete: [] as string[],
+      mandatoryNotFirst: [] as string[],
+      missingRequired: [] as { required: string; url: string; usedBy: string[] }[],
+      conflicts: [] as { a: string; b: string; text: string }[],
+      mandatoryHead: [] as string[],
+    };
+    if (!loaded) {
+      return {
+        ok: true,
+        rulesLoaded: false,
+        version: '',
+        obsoleteTotal: 0,
+        conflictTotal: 0,
+        ...emptyFindings,
+      };
+    }
     if (!gamePath) {
-      return { ok: false, message: '还没有设置游戏目录', version: rules.version, empty: true };
+      return { ok: false, rulesLoaded: true, message: '还没有设置游戏目录', version: rules.version, empty: true };
     }
     const scan = await scanAll(gamePath);
     const folders = scan.list.map((m) => m.folder);
@@ -1861,12 +1968,117 @@ function registerIpc(): void {
     const findings = ruleFindings(rules, folders, orderNames, enabledNames);
     return {
       ok: true,
+      rulesLoaded: true,
       version: rules.version,
       obsoleteTotal: rules.obsolete_mods.length,
       conflictTotal: rules.incompatible_pairs.length,
       mandatoryHead: mandatoryHead(rules, folders),
       ...findings,
     };
+  });
+
+  /** 规则包当前状态：导没导入、版本、各类条数 */
+  ipcMain.handle('rules:status', async () => rulesStatusOf(await loadRulesStore()));
+
+  /**
+   * 导入社区规则包。
+   *
+   * 接受上游仓库里那份原始 JSON（mandatory_obsolete_incompatible_dependencies.json），
+   * 解析后只把用得到的字段存进 userData，原文件不复制、不外传。
+   * 带 file 参数时直接用这个路径（拖文件到窗口上走的就是这条），不带就弹原生对话框。
+   */
+  ipcMain.handle('rules:import', async (_e, file?: string) => {
+    let target: string;
+    if (typeof file === 'string' && file.length > 0) {
+      target = file;
+    } else {
+      const picked = await dialog.showOpenDialog({
+        title: '选择 Servo-Modquisitor 的 mandatory_obsolete_incompatible_dependencies.json',
+        properties: ['openFile'],
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      if (picked.canceled || picked.filePaths.length === 0) {
+        return { ok: false, canceled: true, message: '已取消' };
+      }
+      target = picked.filePaths[0];
+    }
+
+    if (extname(target).toLowerCase() !== '.json') {
+      return { ok: false, message: '要选一个 JSON 文件' };
+    }
+
+    const info = await stat(target).catch(() => null);
+    if (!info || !info.isFile()) return { ok: false, message: '文件不存在' };
+    // 规则表正常七十来 KB；几 MB 的 JSON 是选错成模组库了
+    if (info.size > 16 * 1024 * 1024) {
+      return { ok: false, message: `文件 ${(info.size / 1024 / 1024).toFixed(0)} MB，太大，不像是规则表` };
+    }
+
+    let text: string;
+    try {
+      text = await readFile(target, 'utf8');
+    } catch (err) {
+      return { ok: false, message: `读不了这个文件：${describeError(err)}` };
+    }
+
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch (err) {
+      return { ok: false, message: `不是合法的 JSON：${describeError(err)}` };
+    }
+
+    const parsed = parseRules(raw);
+    if (!parsed.ok) return { ok: false, message: parsed.message };
+
+    // 只有 version 说明不了什么：至少要有一条排序约束或一份过时清单，才算选对了文件
+    const usable =
+      parsed.rules.load_order.length +
+      parsed.rules.obsolete_mods.length +
+      parsed.rules.incompatible_pairs.length +
+      parsed.rules.dependencies.length;
+    if (usable === 0) {
+      return { ok: false, message: '这个 JSON 里没有任何排序规则，可能选错了文件' };
+    }
+
+    const store: RulesStore = {
+      version: parsed.rules.version,
+      importedAt: Date.now(),
+      source: basename(target),
+      rules: parsed.rules,
+    };
+    await mkdir(dirname(rulesFile()), { recursive: true });
+    await writeFile(rulesFile(), JSON.stringify(store), 'utf8');
+    rulesStoreCache = store;
+    setActiveRules(store.rules);
+    logInfo('导入社区规则包', {
+      version: store.version,
+      obsolete: store.rules.obsolete_mods.length,
+      orderRules: store.rules.load_order.length,
+      conflicts: store.rules.incompatible_pairs.length,
+    });
+    return rulesStatusOf(store);
+  });
+
+  ipcMain.handle('rules:clear', async () => {
+    rulesStoreCache = null;
+    setActiveRules(null);
+    await rm(rulesFile(), { force: true });
+    logInfo('移除社区规则包');
+    return { ok: true };
+  });
+
+  /**
+   * 打开上游规则文件的页面。
+   *
+   * 规则表是别人 GPL-3.0 的作品，程序不代为下载也不代为分发：这里只是把地址交给系统浏览器，
+   * 用户自己在页面上点 Raw / Download，拿到文件后再用上面的导入按钮选进来。
+   */
+  ipcMain.handle('rules:openSource', async () => {
+    const url =
+      'https://github.com/xsSplater/Darktide-Servo-Modquisitor-2/blob/main/SortingRules_and_ModDatabase/mandatory_obsolete_incompatible_dependencies.json';
+    await shell.openExternal(url);
+    return { ok: true, url };
   });
 
   /** 扫完一遍顺手裁掉孤儿缓存；失败只写日志，绝不打扰界面 */
@@ -1905,6 +2117,16 @@ function registerIpc(): void {
     return { ...result, moved };
   });
 
+  /**
+   * 一键修复顺序文件：四个任务对应四条最常见的「诊断里写了一段话，让你自己去改」。
+   *
+   * - missing：删掉指向不存在目录的行（模组被删了，顺序没同步）
+   * - unlisted：把磁盘上有、文件里没的目录追加进去（装了模组但没生效）
+   * - create：文件根本不存在时，按磁盘现状生成一份
+   * - reserved：把 dmf / base 这类不该出现在顺序文件里的行清掉
+   *
+   * 走 applyEdit / writeFileAtomic，落盘前留 .bak，改坏了能捞回来。
+   */
   ipcMain.handle('order:repair', async (_e, task: 'missing' | 'unlisted' | 'create' | 'reserved') => {
     const { gamePath } = await loadSettings();
     if (!gamePath) return { ok: false, message: '还没有设置游戏目录' };

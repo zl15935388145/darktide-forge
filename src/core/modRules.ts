@@ -1,22 +1,24 @@
 /**
  * 社区规则表：过时模组 / 必须排最前 / 排序约束 / 互斥冲突 / 依赖。
  *
- * 数据来源是暗潮社区维护的一份规则清单（Servo-Modquisitor, xsSplater, Nexus #139
- * 随包分发的 mandatory_obsolete_incompatible_dependencies.json）。
- * 只保留事实性字段：模组目录名、排序约束、互斥组合、依赖关系；
- * 上游的说明文字不复制，冲突提示在这里按模板拼中文（见 ruleFindings）。
+ * **规则数据不随程序分发。** 那份表由社区维护（Servo-Modquisitor 的
+ * mandatory_obsolete_incompatible_dependencies.json，GPL-3.0），把它打进安装包再以
+ * MIT 发布是说不通的，所以现在改成：用户在设置里自己导入一份，程序只读本机这份文件、
+ * 只保留自己用得到的字段（目录名、约束、依赖、互斥），既不内嵌也不转发。
+ *
+ * 没有导入时的行为：全部退化成空表 —— 排序只按 .mod 里声明的 require / load_after 走，
+ * 诊断少这一组提示，界面上给一条「去导入」的入口。缺数据不能等于崩掉。
  *
  * 三件必须守住的事：
  * 1. 规则表只是「提示」，不是判决。目录名对不上就当没命中，绝不因为规则表说某模组过时
  *    就自动删用户的文件。
  * 2. 大小写不敏感：Windows 文件系统本身就不区分，用户目录叫 Healthbars、规则写 healthbars 很正常。
- * 3. 规则表可能整体缺失或字段损坏（我打包漏了、用户改坏了），解析失败要能退化成一堆空表，
- *    而不是让整个诊断页挂掉。
+ * 3. 规则表可能整体缺失或字段损坏（用户导错了文件、老版本写坏了），解析失败要能退化成
+ *    一堆空表，而不是让整个诊断页挂掉。
  *
  * 这里没有用 zod 之类的库：结构只有五个键、都是「字符串数组」的形状，手写一遍比对
  * 多一个运行时依赖更划算，也和项目里 modDb.ts 的写法保持一致。
  */
-import { DARKTIDE_RULES } from './data/darktide-rules.ts';
 import { isReservedFolder } from './reserved.ts';
 
 export interface LoadOrderRule {
@@ -67,7 +69,8 @@ export interface RuleFindings {
 
 const lower = (s: string): string => s.toLowerCase();
 
-const EMPTY: DarktideRules = {
+/** 没有规则时的空表；version 为 '0' 是「没导入」的唯一判据 */
+export const EMPTY_RULES: DarktideRules = {
   version: '0',
   obsolete_mods: [],
   mandatory_order: [],
@@ -145,14 +148,27 @@ export function parseRules(raw: unknown): { ok: true; rules: DarktideRules } | {
   };
 }
 
-let cached: DarktideRules | null = null;
+let active: DarktideRules = EMPTY_RULES;
 
-/** 内置规则表：随程序分发，用户不用手动导入。解析失败时返回空表而不是 null，调用方少一层判空 */
-export function builtinRules(): DarktideRules {
-  if (cached) return cached;
-  const parsed = parseRules(DARKTIDE_RULES);
-  cached = parsed.ok ? parsed.rules : EMPTY;
-  return cached;
+/** 设成当前生效的规则表；传 null 表示「用户移除了规则包」，退回空表 */
+export function setActiveRules(rules: DarktideRules | null): void {
+  active = rules ?? EMPTY_RULES;
+}
+
+/**
+ * 当前生效的规则表。
+ *
+ * 没导入时返回空表而不是 null：调用方（诊断、排序、界面）都是「有多少用多少」，
+ * 多一层判空只会让每个调用点都写一遍 `if (!rules)`。
+ * 想知道到底导没导入，用 rulesLoaded()。
+ */
+export function activeRules(): DarktideRules {
+  return active;
+}
+
+/** 规则表是否真的加载过（空表的 version 是 '0'） */
+export function rulesLoaded(rules: DarktideRules = active): boolean {
+  return rules.version !== '0';
 }
 
 /**

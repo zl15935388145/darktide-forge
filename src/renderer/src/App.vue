@@ -21,6 +21,7 @@ import type {
   OrderIssue,
   PendingNxm,
   RuleFindings,
+  RulesStatus,
   Settings,
   TrashItem,
   UpdateState,
@@ -1571,12 +1572,26 @@ function notifySearch(
 }
 
 /* ---------- 社区规则检查（过时 / 冲突 / 缺必装 / 必装没排前面） ----------
- * 规则表是 N 网社区维护的，随程序内置。这一块的意义在于：作者没在 .mod 里写的
- * 那些「大家都知道不能这么装」的东西，也能在界面上被指出来并一键处理。
+ * 规则表是 N 网社区维护的，但**不随程序分发**（上游是 GPL-3.0，本程序是 MIT）：
+ * 用户在设置里自己导入一份，这里读的只是那份本机文件。
  */
 
 const rules = ref<RuleFindings | null>(null);
 const rulesBusy = ref(false);
+
+/** 规则包状态：没导入时诊断页给导入入口，而不是把整块藏起来 */
+const rulesPack = ref<RulesStatus>({
+  ok: true,
+  imported: false,
+  version: '',
+  importedAt: 0,
+  source: '',
+  counts: { obsolete: 0, mandatory: 0, orderRules: 0, conflicts: 0, dependencies: 0 },
+});
+const rulesPackBusy = ref(false);
+
+/** 规则包是否真的在用：决定诊断页那一组显示检查结果还是显示导入入口 */
+const rulesReady = computed(() => Boolean(rules.value?.rulesLoaded));
 
 /** 规则检查的问题条数：冲突 + 过时 + 缺必装 + 必装没排前面 */
 const ruleIssueCount = computed(() => {
@@ -1673,6 +1688,71 @@ async function loadRules(): Promise<void> {
     // 规则表读不出来不该影响主流程，静默降级成「这一块不显示」
     rules.value = null;
   }
+}
+
+async function loadRulesPack(): Promise<void> {
+  try {
+    const status = await window.api.rulesStatus();
+    if (status.ok) rulesPack.value = status;
+  } catch {
+    // 状态读不出来不影响任何功能，按「没导入」显示
+  }
+}
+
+/**
+ * 导入规则包。
+ * 拖文件到窗口的路径也走这里：拖进来的是 JSON 且名字不像模组库时，当成规则包试一次
+ * （选错了主进程会回一句「里面没有排序规则」）。
+ */
+async function importRulesPack(file?: string): Promise<void> {
+  if (rulesPackBusy.value) return;
+  rulesPackBusy.value = true;
+  try {
+    const result = await window.api.rulesImport(file);
+    if (result.canceled) return;
+    if (!result.ok) {
+      notify(result.message ?? '规则包导入失败', 'err');
+      return;
+    }
+    rulesPack.value = result;
+    const c = result.counts;
+    notify(
+      `规则包已导入（v${result.version}）：${c.obsolete} 个过时标记、${c.orderRules} 条排序约束、${c.conflicts} 对互斥、${c.dependencies} 条依赖`,
+      'ok',
+      5200,
+    );
+    await loadRules();
+  } catch (err) {
+    notify(`规则包导入失败：${(err as Error).message}`, 'err');
+  } finally {
+    rulesPackBusy.value = false;
+  }
+}
+
+async function clearRulesPack(): Promise<void> {
+  if (rulesPackBusy.value) return;
+  rulesPackBusy.value = true;
+  try {
+    await window.api.rulesClear();
+    rulesPack.value = {
+      ok: true,
+      imported: false,
+      version: '',
+      importedAt: 0,
+      source: '',
+      counts: { obsolete: 0, mandatory: 0, orderRules: 0, conflicts: 0, dependencies: 0 },
+    };
+    notify('规则包已移除，社区规则检查与依赖提示不再显示');
+    await loadRules();
+  } finally {
+    rulesPackBusy.value = false;
+  }
+}
+
+/** 去上游页面自己拿那份 JSON（程序不代为下载、不代为分发） */
+async function openRulesPackFolder(): Promise<void> {
+  const result = await window.api.rulesOpenSource();
+  if (result.ok) notify('已在浏览器打开规则文件页面，右键「Raw → 另存为」拿到 JSON 再导入', 'ok', 5200);
 }
 
 /** 冲突里禁掉其中一个；两个按钮文案分别对应 a / b */
@@ -3540,6 +3620,10 @@ async function openAutoSort(): Promise<void> {
       ruleConstraints: result.ruleConstraints ?? 0,
       pinned: result.pinned ?? [],
     };
+    // 没导入规则包时排序照样能跑，只是少了社区那层约束：说清楚，别让用户以为算漏了
+    if (result.rulesLoaded === false) {
+      notify(t('order.noRulesPack'), 'ok', 5200);
+    }
   } catch (err) {
     notify(`自动排序失败：${(err as Error).message}`, 'err');
   } finally {
@@ -5433,10 +5517,17 @@ async function onDrop(e: DragEvent) {
     return;
   }
 
-  // 拖单个 json 进来就当模组资料库（Servo 的 mod_database.json）导入，
-  // 避免和「拖 zip 安装」混淆：zip 永远走安装，json 永远走资料库
+  // 拖单个 json 进来：按文件名分流，zip 永远走安装
+  // - mod_database.json → 模组资料库（中文名、作者、分类）
+  // - 其余（mandatory_obsolete_incompatible_dependencies.json 等）→ 社区规则包
+  // 两份都是 json，只能靠名字认；认错了主进程会回一句「里面没有…」，用户换个文件即可
   if (paths.length === 1 && paths[0].toLowerCase().endsWith('.json')) {
-    await importModDb(paths[0]);
+    const name = (paths[0].split(/[\\/]/).pop() ?? '').toLowerCase();
+    if (name.includes('mod_database')) {
+      await importModDb(paths[0]);
+    } else {
+      await importRulesPack(paths[0]);
+    }
     return;
   }
 
@@ -5471,6 +5562,7 @@ onMounted(async () => {
   void refreshNxm();
   void loadSources();
   void loadModTags();
+  void loadRulesPack();
   void loadModDb();
 
   const boot = await window.api.updateState();
@@ -6385,16 +6477,30 @@ function onGlobalKey(event: KeyboardEvent): void {
             </div>
 
             <!-- 社区规则：原「依赖」页删掉后搬过来的 —— 过时模组、互斥、必装缺、必装没前置
-                 这四类都是「照着做就能修好」的，配一键按钮比纯文字有用 -->
+                 这四类都是「照着做就能修好」的，配一键按钮比纯文字有用。
+                 规则数据由用户自己导入，没导入时这里给入口，不能整块消失。 -->
             <div v-if="rules" class="diag-group">
               <h4>
                 {{ t('diag.rulesTitle') }}
-                <span class="badge" :class="ruleIssueCount > 0 ? 'warn' : 'ok'">
-                  {{ ruleIssueCount > 0 ? t('diag.rulesCount', { n: ruleIssueCount }) : t('diag.tagOk') }}
+                <span class="badge" :class="rulesReady && ruleIssueCount > 0 ? 'warn' : 'ok'">
+                  {{ !rulesReady ? t('diag.rulesOff') : ruleIssueCount > 0 ? t('diag.rulesCount', { n: ruleIssueCount }) : t('diag.tagOk') }}
                 </span>
-                <span class="diag-sub">{{ t('diag.rulesVersion', { v: rules.version }) }}</span>
+                <span v-if="rulesReady" class="diag-sub">{{ t('diag.rulesVersion', { v: rules.version }) }}</span>
               </h4>
 
+              <div v-if="!rulesReady" class="issue">
+                <div class="grow" style="min-width: 0">
+                  <div>{{ t('diag.rulesMissing') }}</div>
+                  <div class="dep-fix">
+                    <n-button size="tiny" type="primary" :loading="rulesPackBusy" @click="importRulesPack()">
+                      {{ t('diag.rulesImportBtn') }}
+                    </n-button>
+                    <n-button size="tiny" @click="openRulesPackFolder">{{ t('diag.rulesGetBtn') }}</n-button>
+                  </div>
+                </div>
+              </div>
+
+              <template v-if="rulesReady">
               <div v-for="pair in rules.conflicts" :key="'cf' + pair.a + pair.b" class="issue dep-issue">
                 <span class="dot err"></span>
                 <div class="grow" style="min-width: 0">
@@ -6466,6 +6572,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div v-if="ruleIssueCount === 0" class="issue">
                 {{ t('diag.allClear') }}
               </div>
+              </template>
             </div>
 
             <div class="diag-group">
@@ -6865,8 +6972,8 @@ function onGlobalKey(event: KeyboardEvent): void {
 
             <!-- ============ 账号 ============ -->
             <template v-else-if="setTab === 'account'">
-              <div class="set-group" v-show="setHit('中文名 数据库 资料库 导入 移除')">{{ t('settings.group.dataSource') }}</div>
-              <div class="set-block" v-show="setHit('中文名 数据库 资料库 导入 移除')">
+              <div class="set-group" v-show="setHit('中文名 数据库 资料库 规则 规则包 社区 排序 冲突 依赖 导入 移除')">{{ t('settings.group.dataSource') }}</div>
+              <div class="set-block" v-show="setHit('中文名 数据库 资料库 规则 规则包 社区 排序 冲突 依赖 导入 移除')">
                 <div class="set-row">
                   <span class="set-ic">📚</span>
                   <div class="set-main">
@@ -6895,6 +7002,45 @@ function onGlobalKey(event: KeyboardEvent): void {
               </div>
               <div class="set-note">
                 {{ t('settings.rows.modDbNote') }}
+              </div>
+
+              <div class="set-block" v-show="setHit('规则 规则包 社区 排序 冲突 依赖 导入 移除')">
+                <div class="set-row">
+                  <span class="set-ic">🧩</span>
+                  <div class="set-main">
+                    <div class="set-name">{{ t('settings.rows.rulesPack') }}</div>
+                    <div class="set-hint">
+                      <template v-if="rulesPack.imported">
+                        {{ t('settings.rows.rulesPackImported', {
+                          version: rulesPack.version,
+                          obsolete: rulesPack.counts.obsolete,
+                          orderRules: rulesPack.counts.orderRules,
+                          conflicts: rulesPack.counts.conflicts,
+                          deps: rulesPack.counts.dependencies,
+                          source: rulesPack.source,
+                        }) }}
+                      </template>
+                      <template v-else>
+                        {{ t('settings.rows.rulesPackEmpty') }}
+                      </template>
+                    </div>
+                  </div>
+                  <div class="set-ctl">
+                    <n-button size="tiny" type="primary" :loading="rulesPackBusy" @click="importRulesPack()">
+                      {{ rulesPack.imported ? t('settings.rows.rulesPackReimport') : t('settings.rows.rulesPackImport') }}
+                    </n-button>
+                    <n-button size="tiny" :disabled="rulesPackBusy" @click="openRulesPackFolder">{{ t('settings.rows.rulesPackGet') }}</n-button>
+                    <n-popconfirm v-if="rulesPack.imported" @positive-click="clearRulesPack">
+                      <template #trigger>
+                        <n-button size="tiny" :disabled="rulesPackBusy">{{ t('settings.rows.rulesPackRemove') }}</n-button>
+                      </template>
+                      {{ t('settings.rows.rulesPackRemoveConfirm') }}
+                    </n-popconfirm>
+                  </div>
+                </div>
+              </div>
+              <div class="set-note">
+                {{ t('settings.rows.rulesPackNote') }}
               </div>
 
             <div class="set-group" v-show="setHit('nexus 账号 配额 会员 密钥 每小时 每天')">{{ t('settings.group.nexus') }}</div>

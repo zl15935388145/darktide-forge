@@ -7,11 +7,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  builtinRules,
+  activeRules,
+  EMPTY_RULES,
   mandatoryHead,
   orderPairs,
   parseRules,
   ruleFindings,
+  rulesLoaded,
+  setActiveRules,
   type DarktideRules,
 } from '../core/modRules.ts';
 
@@ -24,12 +27,48 @@ const RULES: DarktideRules = {
   dependencies: [{ required: 'animation_events', url: 'https://n/21', dependents: ['what_stats'] }],
 };
 
-test('内置规则表能被解析出来，五个键都不是空的', () => {
-  const rules = builtinRules();
+test('程序不自带规则数据：默认是空表，导入前一切照旧能跑', () => {
+  setActiveRules(null);
+  assert.equal(rulesLoaded(), false);
+  assert.equal(activeRules().version, '0');
+  assert.deepEqual(activeRules().obsolete_mods, []);
+  // 空表下查问题不应该炸，也不应该编出问题
+  const found = ruleFindings(activeRules(), ['Any'], [], ['Any']);
+  assert.deepEqual(found.obsolete, []);
+  assert.deepEqual(found.conflicts, []);
+});
+
+test('上游那份 JSON 的结构能被 parseRules 直接吃下', () => {
+  // 取自上游 4.x 的键名与取值形状（数组 / 字符串 / 对象），字段名不许改
+  const raw = {
+    version: '4.0.0',
+    obsolete_mods: ['a_mod', 'b_mod', 'c_mod'],
+    mandatory_order: ['Reconnect', 'ErrorTracker'],
+    load_order: [{ before: 'ChatBlock', after: ['hybrid_sprint'] }],
+    incompatible_pairs: [{ mod1: 'Ammonia', mod2: 'i_need_ammo' }],
+    dependencies: [{ required: 'animation_events', url: 'https://n/21', dependents: ['what_stats'] }],
+  };
+  const parsed = parseRules(raw);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const rules = parsed.rules;
   assert.equal(rules.version, '4.0.0');
-  assert.ok(rules.obsolete_mods.length > 50);
-  assert.ok(rules.mandatory_order.length > 5);
-  assert.ok(rules.incompatible_pairs.length > 50);
+  assert.equal(rules.obsolete_mods.length, 3);
+  assert.equal(rules.mandatory_order.length, 2);
+  assert.equal(rules.load_order.length, 1);
+  assert.equal(rules.incompatible_pairs.length, 1);
+  assert.equal(rules.dependencies.length, 1);
+});
+
+test('导入后的表能被设成当前表，清掉后回到空表', () => {
+  const parsed = parseRules({ version: '9.9.9', obsolete_mods: ['x'] });
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  setActiveRules(parsed.rules);
+  assert.equal(rulesLoaded(), true);
+  assert.equal(activeRules().version, '9.9.9');
+  setActiveRules(null);
+  assert.equal(activeRules().version, EMPTY_RULES.version);
 });
 
 test('过时模组按大小写不敏感命中，未安装的不报', () => {

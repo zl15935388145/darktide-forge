@@ -314,6 +314,20 @@ export interface ModDbStatus {
   entries?: ModDbEntry[];
 }
 
+/** 社区规则包状态：导没导入、版本、各类条目数（对应主进程 rulesStatusOf） */
+export interface RulesStatus {
+  ok: boolean;
+  message?: string;
+  /** 是否已经导入过本机规则包 */
+  imported: boolean;
+  /** 规则表版本；没导入时是空串 */
+  version: string;
+  importedAt: number;
+  /** 导入时的文件名，界面上显示「这份表从哪来」 */
+  source: string;
+  counts: { obsolete: number; mandatory: number; orderRules: number; conflicts: number; dependencies: number };
+}
+
 /** 一条互斥冲突：两个模组都装着且都启用 */
 export interface RuleConflict {
   a: string;
@@ -325,6 +339,8 @@ export interface RuleConflict {
 export interface RuleFindings {
   ok: boolean;
   message?: string;
+  /** 规则包有没有导入；false 时下面是空结果，界面要显示导入入口而不是「检查通过」 */
+  rulesLoaded?: boolean;
   version: string;
   /** 规则表里登记了多少个过时模组（用来告诉用户「表有多大」） */
   obsoleteTotal?: number;
@@ -426,6 +442,9 @@ export interface ForgeApi {
     ruleConstraints?: number;
     /** 钉在最前面、没参与排序的模组（dmf 与规则表必装） */
     pinned?: string[];
+    /** 这次排序有没有用上社区规则包；false 表示只按 .mod 声明的约束算 */
+    rulesLoaded?: boolean;
+    rulesVersion?: string;
   }>;
   disableAll(): Promise<{ ok: boolean; message?: string }>;
   /** 一键修复顺序文件：清失效行 / 补未登记 / 从零生成 / 移除 base·dmf 行 */
@@ -441,6 +460,11 @@ export interface ForgeApi {
   openGameFolder(): Promise<{ ok: boolean; message?: string }>;
   /** 社区规则检查：过时模组、互斥冲突、缺必装、必须排最前的没排前面 */
   rulesFindings(): Promise<RuleFindings>;
+  /** 规则包状态：导没导入、版本、各类条数 */
+  rulesStatus(): Promise<RulesStatus>;
+  rulesImport(file?: string): Promise<RulesStatus & { canceled?: boolean }>;
+  rulesClear(): Promise<{ ok: boolean }>;
+  rulesOpenSource(): Promise<{ ok: boolean; url?: string }>;
   /** 裁掉指向已不存在模组的本地缓存条目（手填信息 / N 网元数据 / 封面），返回各样删了多少 */
   pruneOrphanCaches(): Promise<{ overrides: number; meta: number; covers: number }>;
   /** 把「必须排最前」的模组整体前置 */

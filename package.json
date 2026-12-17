@@ -16,6 +16,7 @@
     "build": "electron-vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit && vue-tsc --noEmit -p tsconfig.web.json",
     "test": "node --experimental-strip-types --test src/test/*.test.ts",
+    "i18n:check": "node scripts/check-i18n.mjs",
     "dist": "electron-vite build && electron-builder --win nsis",
     "dist:publish": "electron-vite build && electron-builder --win nsis --publish always"
   },
