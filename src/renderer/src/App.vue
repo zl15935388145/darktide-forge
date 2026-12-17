@@ -2095,11 +2095,29 @@ function setTabFromGoto(key?: string): SetTabKey | null {
       return null;
   }
 }
-/** 分页很长，落点再滚到对应的那一块，不然切过去还是一屏顶部的行 */
+/**
+ * 分页很长，落点再滚到对应的那一块，并闪一下描边：
+ * 只切分页的话，用户落在一屏陌生的设置项中间，还是得自己找那一行。
+ * 值就是块上的 data-goto 名。
+ */
 const SET_GOTO_ANCHOR: Record<string, string> = {
-  gotoRulesPack: '[data-goto="rulesPack"]',
-  gotoKey: '[data-goto="nexusAccount"]',
+  gotoRulesPack: 'rulesPack',
+  gotoKey: 'nexusAccount',
 };
+/** 正在闪烁的设置块（data-goto 名）；空串表示没在闪 */
+const flashSettingBlock = ref('');
+let flashSettingTimer = 0;
+/** 重播动画：先清空再置值，连点两次也会重新闪 */
+function flashSetting(name: string): void {
+  window.clearTimeout(flashSettingTimer);
+  flashSettingBlock.value = '';
+  void nextTick(() => {
+    flashSettingBlock.value = name;
+    flashSettingTimer = window.setTimeout(() => {
+      flashSettingBlock.value = '';
+    }, 2700);
+  });
+}
 async function runDiagnoseAction(item: DiagnoseItem): Promise<void> {
   const action = item.action;
   if (!action || diagActionBusy.value) return;
@@ -2107,10 +2125,17 @@ async function runDiagnoseAction(item: DiagnoseItem): Promise<void> {
   if (action.kind === 'goto') {
     // 先定分页再切视图：设置页是 v-if 渲染分页内容的，顺序反了会先闪一下常规页
     const tab = setTabFromGoto(action.key);
-    if (tab) setTab.value = tab;
+    if (tab) {
+      setTab.value = tab;
+      // 设置页里还留着上次的搜索词时，目标块会被 v-show 藏起来：先清掉，否则跳过去是一片空
+      setQuery.value = '';
+    }
     view.value = action.view;
     const anchor = action.key ? SET_GOTO_ANCHOR[action.key] : undefined;
-    if (anchor) scrollIntoViewSoon(anchor);
+    if (anchor) {
+      scrollIntoViewSoon(`[data-goto="${anchor}"]`);
+      flashSetting(anchor);
+    }
     return;
   }
   diagActionBusy.value = action.label;
@@ -2119,12 +2144,7 @@ async function runDiagnoseAction(item: DiagnoseItem): Promise<void> {
       case 'pick-game': {
         const picked = await window.api.pickGameDir();
         if (!picked) return;
-        const result = await window.api.setGamePath(picked);
-        if (!result.ok) {
-          notify(result.message ?? '目录无效', 'err');
-          return;
-        }
-        notify('游戏目录已保存');
+        await applyGameDir(picked);
         break;
       }
       case 'create-mods-dir': {
@@ -2338,16 +2358,50 @@ async function refresh() {
     loading.value = false;
   }
 }
+/* ---------- 游戏目录：选之前先确认「这真的是暗潮」 ----------
+ * 目录选错的时候界面几乎一切正常（已安装页空、发现页照常），
+ * 真正炸的是后面：打 bundle 补丁找不到 bundle、双击 toggle_darktide_mods.bat 报错、
+ * 启动游戏找不到 binaries/Darktide.exe。所以保存前先问一句。
+ */
+/** 主进程判定「不像游戏目录」时把路径放这里，界面弹确认 */
+const suspectGameDir = ref<string | null>(null);
+const gameDirBusy = ref(false);
+async function applyGameDir(path: string, force = false): Promise<void> {
+  if (gameDirBusy.value) return;
+  gameDirBusy.value = true;
+  try {
+    const result = await window.api.setGamePath(path, force);
+    if (!result.ok) {
+      if (result.needsConfirm) {
+        suspectGameDir.value = path;
+        return;
+      }
+      notify(result.message ?? '目录无效', 'err');
+      return;
+    }
+    suspectGameDir.value = null;
+    notify('游戏目录已保存');
+    await refresh();
+  } finally {
+    gameDirBusy.value = false;
+  }
+}
+/** 用户坚持使用这个可疑目录 */
+async function confirmSuspectGameDir(): Promise<void> {
+  const path = suspectGameDir.value;
+  suspectGameDir.value = null;
+  if (path) await applyGameDir(path, true);
+}
+/** 用户发现选错了：直接重新弹目录选择框 */
+async function retryPickGameDir(): Promise<void> {
+  suspectGameDir.value = null;
+  const picked = await window.api.pickGameDir();
+  if (picked) await applyGameDir(picked);
+}
 async function chooseGameDir() {
   const picked = await window.api.pickGameDir();
   if (!picked) return;
-  const result = await window.api.setGamePath(picked);
-  if (!result.ok) {
-    notify(result.message ?? '目录无效', 'err');
-    return;
-  }
-  notify('游戏目录已保存');
-  await refresh();
+  await applyGameDir(picked);
 }
 /* ---------------- 模组总开关 + 启动游戏 ----------------
  * 暗潮的 mod 要生效，必须先给游戏的 bundle 打补丁（DML 的 dtkit-patch），
@@ -6973,7 +7027,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-note">
                 {{ t('settings.rows.modDbNote') }}
               </div>
-              <div class="set-block" v-show="setHit('规则 规则包 社区 排序 冲突 依赖 导入 移除')" data-goto="rulesPack">
+              <div class="set-block" v-show="setHit('规则 规则包 社区 排序 冲突 依赖 导入 移除')" data-goto="rulesPack" :class="{ flash: flashSettingBlock === 'rulesPack' }">
                 <div class="set-row">
                   <span class="set-ic"><Icon name="puzzle" :size="16" /></span>
                   <div class="set-main">
@@ -7012,7 +7066,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                 {{ t('settings.rows.rulesPackNote') }}
               </div>
             <div class="set-group" v-show="setHit('nexus 账号 配额 会员 密钥 每小时 每天')">{{ t('settings.group.nexus') }}</div>
-              <div class="set-block" v-show="setHit('nexus 账号 配额 会员 密钥 每小时 每天')" data-goto="nexusAccount">
+              <div class="set-block" v-show="setHit('nexus 账号 配额 会员 密钥 每小时 每天')" data-goto="nexusAccount" :class="{ flash: flashSettingBlock === 'nexusAccount' }">
                 <div class="set-row col">
                   <div class="set-line">
                     <span class="set-ic"><Icon name="key" :size="16" /></span>
@@ -8675,7 +8729,22 @@ function onGlobalKey(event: KeyboardEvent): void {
             </AppButton>
           </template>
         </AppDialog>
-        <!-- 安装前检查：先给结论，再让用户决定要装哪几个 -->
+        <!-- 游戏目录不像暗潮的安装目录：确认一次，别等后面打补丁才报错 -->
+        <AppDialog
+          :open="Boolean(suspectGameDir)"
+          :title="t('modals.badGameDirTitle')"
+          :sub="t('modals.badGameDirSub')"
+          @close="suspectGameDir = null"
+        >
+          <div class="setting-hint mono">{{ suspectGameDir }}</div>
+          <div class="setting-hint">{{ t('modals.badGameDirBody') }}</div>
+          <template #footer>
+            <AppButton @click="retryPickGameDir">{{ t('modals.badGameDirRetry') }}</AppButton>
+            <AppButton variant="primary" @click="confirmSuspectGameDir">
+              {{ t('modals.badGameDirAnyway') }}
+            </AppButton>
+          </template>
+        </AppDialog>
         <div v-if="modalOpen" class="modal-mask" @click.self="closeModal">
           <div class="modal wide">
             <div class="modal-head">

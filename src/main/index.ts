@@ -39,6 +39,7 @@ import {
 import { autoSortMods } from '../core/autoOrder.ts';
 import { activeRules, mandatoryHead, orderPairs, parseRules, ruleFindings, setActiveRules, type DarktideRules } from '../core/modRules.ts';
 import { isSafeFolderName, probeGame, readModInfo, scanMods } from '../core/scanMods.ts';
+import { looksLikeGameDir } from '../core/gameDirectory.ts';
 import { checkDependencies, dependencyMapOf } from '../core/deps.ts';
 import { checkDiagnose, formatDiagnoseReport } from '../core/diagnose.ts';
 import type { DiagnoseFacts, DiagnoseResult } from '../core/diagnose.ts';
@@ -1367,12 +1368,16 @@ async function collectDiagnoseFacts(): Promise<{ facts: DiagnoseFacts; result: D
   // 和「用户以为装了模组、其实压缩包多套了一层文件夹」不是一回事，要排除掉，
   // 否则每台正常机器都会挂着一条黄提醒，这页就没人看了。
   const brokenFolders = (scan?.list ?? [])
-    .filter((m) => !m.hasModFile && m.folder.toLowerCase() !== 'base')
+    .filter((m) => !m.hasModFile && !isReservedFolder(m.folder))
     .map((m) => m.folder);
   const amlMods = (scan?.list ?? []).filter(
     (m) => m.requires.length > 0 || m.loadAfter.length > 0 || m.loadBefore.length > 0,
   ).length;
   const dmfMod = (scan?.list ?? []).find((m) => m.folder.toLowerCase() === 'dmf');
+  // base / dmf 是 DML 自带的框架目录：不进加载顺序、也不需要启用。
+  // 把它们算进「已安装 N 个模组，其中 M 个启用」，只装了框架的机器就会一直挂着
+  // 一条「0 个启用」的黄提醒，还引导用户去加载顺序页「打开」它们——照做反而会让游戏起不来。
+  const userMods = (scan?.list ?? []).filter((m) => !isReservedFolder(m.folder));
 
   // 社区规则：过时 / 互斥 / 缺必装 / 必装没排前面。这四项在依赖页有详情和按钮，
   // 诊断页只报个数，让用户知道「还有一类问题在别的页」。
@@ -1406,8 +1411,8 @@ async function collectDiagnoseFacts(): Promise<{ facts: DiagnoseFacts; result: D
     hasBundlePatch: probe?.hasBundlePatch ?? false,
     probeMissing: probe?.missing ?? [],
 
-    modCount: scan?.list.length ?? 0,
-    enabledCount: (scan?.list ?? []).filter((m) => m.enabled).length,
+    modCount: userMods.length,
+    enabledCount: userMods.filter((m) => m.enabled).length,
     missingFolders: (scan?.issues ?? []).filter((i) => i.code === 'missing-folder').length,
     unlistedCount: (scan?.issues ?? []).filter((i) => i.code === 'unlisted-folder').length,
     brokenFolders,
@@ -1451,11 +1456,29 @@ async function collectDiagnoseFacts(): Promise<{ facts: DiagnoseFacts; result: D
 function registerIpc(): void {
   ipcMain.handle('settings:get', async () => loadSettings());
 
-  ipcMain.handle('settings:setGamePath', async (_e, gamePath: string) => {
+  ipcMain.handle('settings:setGamePath', async (_e, gamePath: string, force?: boolean) => {
+    if (typeof gamePath !== 'string' || gamePath.trim() === '') {
+      return { ok: false, message: '路径不对' };
+    }
     const probe = await probeGame(gamePath);
     if (!existsSync(modsDir(gamePath))) {
       logWarn('设置游戏目录失败：没有 mods 目录', { gamePath });
       return { ok: false, message: '这个目录下没有 mods 文件夹，确认选的是游戏根目录' };
+    }
+    // 目录里连 Darktide.exe / bundle 都没有，多半是选错了：先拦一下让用户确认。
+    // 不直接保存 —— 选错的后果是打补丁、跑 toggle_darktide_mods.bat、启动游戏全报错，
+    // 那时用户已经想不起是哪里错了。force 给特殊情况（非标准安装布局）留个后门。
+    if (!force) {
+      const looks = await looksLikeGameDir(gamePath);
+      if (!looks.ok) {
+        logWarn('设置游戏目录被拦下：不像暗潮的安装目录', { gamePath });
+        return {
+          ok: false,
+          needsConfirm: true,
+          message: '这个目录里没有 binaries/Darktide.exe，也没有 bundle，看着不像暗潮的安装目录',
+          probe,
+        };
+      }
     }
     const current = await loadSettings();
     await saveSettings({ ...current, gamePath });

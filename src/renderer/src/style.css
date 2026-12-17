@@ -1413,6 +1413,32 @@ input[type='checkbox'] {
   overflow: hidden;
 }
 
+/* 从诊断页跳过来时闪一下目标块：不挪布局，只用描边呼吸三下，扫一眼就能对上 */
+.set-block.flash {
+  animation: set-flash 0.85s ease-in-out 3;
+}
+
+@keyframes set-flash {
+  0%,
+  100% {
+    border-color: var(--line);
+    box-shadow: 0 0 0 0 rgb(0 0 0 / 0%);
+  }
+  50% {
+    border-color: var(--brass);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--brass) 55%, transparent),
+      0 0 20px -4px var(--brass);
+  }
+}
+/* 关掉动效的用户：给一层静态描边，至少还能看出「就是这一块」 */
+@media (prefers-reduced-motion: reduce) {
+  .set-block.flash {
+    animation: none;
+    border-color: var(--brass);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--brass) 55%, transparent);
+  }
+}
+
 .set-block + .set-block,
 .set-block + .set-note,
 .set-note + .set-block {

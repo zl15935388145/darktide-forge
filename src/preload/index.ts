@@ -3,7 +3,8 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 /** 渲染进程能看到的全部能力，白名单式暴露，多一个都不给 */
 const api = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
-  setGamePath: (path: string) => ipcRenderer.invoke('settings:setGamePath', path),
+  setGamePath: (path: string, force = false) =>
+    ipcRenderer.invoke('settings:setGamePath', path, force),
   pickGameDir: () => ipcRenderer.invoke('app:pickGameDir'),
   probeGame: () => ipcRenderer.invoke('game:probe'),
   /**

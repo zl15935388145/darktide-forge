@@ -416,7 +416,14 @@ export type UpdateState =
 
 export interface ForgeApi {
   getSettings(): Promise<Settings>;
-  setGamePath(path: string): Promise<{ ok: boolean; message?: string; probe?: GameProbe }>;
+  /** 保存游戏目录。force=true 跳过「像不像游戏目录」的确认（用户坚持使用时） */
+  setGamePath(path: string, force?: boolean): Promise<{
+    ok: boolean;
+    message?: string;
+    probe?: GameProbe;
+    /** 目录里没有 Darktide.exe / bundle 时要求二次确认 */
+    needsConfirm?: boolean;
+  }>;
   pickGameDir(): Promise<string | null>;
   probeGame(): Promise<GameProbe | null>;
   /**
