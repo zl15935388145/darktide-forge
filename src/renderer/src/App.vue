@@ -2068,12 +2068,36 @@ async function copyDiagnoseReport(): Promise<void> {
  */
 /** 正在执行的动作文案；非空时所有按钮置灰，避免连点两次写两遍文件 */
 const diagActionBusy = ref('');
+/**
+ * 「去设置」类诊断项落到哪一页。
+ * 以前只切到设置页就算完，用户落到的永远是默认的「常规」分页，
+ * 而密钥、社区规则包、数据库导入其实都在「账号」分页里——等于让人自己找。
+ */
+function setTabFromGoto(key?: string): SetTabKey | null {
+  switch (key) {
+    case 'gotoRulesPack': // 社区规则包 / 数据库导入
+    case 'gotoKey': // Nexus API 密钥
+      return 'account';
+    default:
+      return null;
+  }
+}
+/** 分页很长，落点再滚到对应的那一块，不然切过去还是一屏顶部的行 */
+const SET_GOTO_ANCHOR: Record<string, string> = {
+  gotoRulesPack: '[data-goto="rulesPack"]',
+  gotoKey: '[data-goto="nexusAccount"]',
+};
 async function runDiagnoseAction(item: DiagnoseItem): Promise<void> {
   const action = item.action;
   if (!action || diagActionBusy.value) return;
   // 纯跳转不进 busy 态：它不写盘，也没必要转圈
   if (action.kind === 'goto') {
+    // 先定分页再切视图：设置页是 v-if 渲染分页内容的，顺序反了会先闪一下常规页
+    const tab = setTabFromGoto(action.key);
+    if (tab) setTab.value = tab;
     view.value = action.view;
+    const anchor = action.key ? SET_GOTO_ANCHOR[action.key] : undefined;
+    if (anchor) scrollIntoViewSoon(anchor);
     return;
   }
   diagActionBusy.value = action.label;
@@ -6935,7 +6959,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-note">
                 {{ t('settings.rows.modDbNote') }}
               </div>
-              <div class="set-block" v-show="setHit('规则 规则包 社区 排序 冲突 依赖 导入 移除')">
+              <div class="set-block" v-show="setHit('规则 规则包 社区 排序 冲突 依赖 导入 移除')" data-goto="rulesPack">
                 <div class="set-row">
                   <span class="set-ic"><Icon name="puzzle" :size="16" /></span>
                   <div class="set-main">
@@ -6974,7 +6998,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                 {{ t('settings.rows.rulesPackNote') }}
               </div>
             <div class="set-group" v-show="setHit('nexus 账号 配额 会员 密钥 每小时 每天')">{{ t('settings.group.nexus') }}</div>
-              <div class="set-block" v-show="setHit('nexus 账号 配额 会员 密钥 每小时 每天')">
+              <div class="set-block" v-show="setHit('nexus 账号 配额 会员 密钥 每小时 每天')" data-goto="nexusAccount">
                 <div class="set-row col">
                   <div class="set-line">
                     <span class="set-ic"><Icon name="key" :size="16" /></span>
