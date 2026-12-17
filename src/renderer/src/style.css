@@ -4387,6 +4387,71 @@ input[type='checkbox'] {
   white-space: nowrap;
 }
 
+/* ---------- 导出弹窗（整合包 / 表格）---------- */
+.export-field {
+  margin-bottom: 14px;
+}
+
+.export-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 6px;
+}
+
+.export-hint {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-3);
+}
+
+.export-range {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 12.5px;
+}
+
+/* 开关那行：左侧两行说明，右侧开关贴右，不跟着文字宽度跑 */
+.export-switch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  justify-content: space-between;
+}
+
+.export-switch-text {
+  min-width: 0;
+}
+
+.export-switch-text .export-label {
+  margin-bottom: 4px;
+}
+
+/* 再分发提示：淡赤红底，不用整块红色吓人 */
+.export-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line-soft);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.export-warn .icon {
+  margin-top: 2px;
+  color: var(--danger);
+  flex: none;
+}
+
+.export-columns {
+  padding-top: 2px;
+}
+
 /* ---------- 模组分类标签 ---------- */
 /* 批量条里塞进输入框后会把前面几项挤扁：固定项 flex:none，输入框定死宽度 */
 .bulk-bar {

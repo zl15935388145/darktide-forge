@@ -33,6 +33,7 @@ import { mergeNetDetail } from '../../core/netDetail.ts';
 import { sortUpdateRows } from '../../core/updates.ts';
 import { isReservedFolder } from '../../core/reserved.ts';
 import { OFFLINE_MODEL_BYTES, formatMb, offlineStateText } from '../../core/offlineTranslate.ts';
+import type { ExportModRow } from '../../core/export.ts';
 import {
   NAlert,
   NCheckbox,
@@ -4396,6 +4397,198 @@ function nameOfFolder(folder: string | null): string {
   if (!folder) return '';
   return mods.value.find((mod) => mod.folder === folder)?.name ?? folder;
 }
+
+/* ---------------- 导出：整合包 / 表格 ----------------
+ * 两个入口共用一套「导出什么」的规则：范围、N 网编号、分类只在 exportRowsOf 里算一次，
+ * 打包和写表拿同一份数据，不会出现「表格里有、包里没有」。
+ * 真正落盘在主进程：这里只负责收集与展示，路径和压缩都在那边收口。
+ */
+/**
+ * 导出入口的开关。
+ *
+ * 0.3.0 先把工具栏那颗按钮藏起来：打包、写表、CSV 转义这些都已经有单测覆盖，
+ * 但「点导出 → 原生保存框 → 落盘」这一段没法自动验证，等把说明文案和首次使用的
+ * 引导补齐再放开。逻辑和弹窗都留在原地，这里改成 true 就会重新出现。
+ */
+const EXPORT_ENABLED = false;
+type ExportScope = 'all' | 'enabled' | 'picked';
+const exportPackOpen = ref(false);
+const exportTableOpen = ref(false);
+const exportPackScope = ref<ExportScope>('all');
+const exportTableScope = ref<ExportScope>('all');
+/** 整合包是否把模组文件本体打进去。关掉就只带清单与加载顺序，适合只交换配置 */
+const exportPackFiles = ref(true);
+const exportBusy = ref(false);
+
+/** 三种范围各自的模组集合：勾选范围里已经失效的目录会被 pickedValid 过滤掉。
+ * 基准用 ownedMods（已去掉 dmf / base）：页面上一共几个，导出对话框就该显示几个，
+ * 框架目录由 DML/DMF 自己分发，不该混进用户的模组包。 */
+function exportModsOf(scope: ExportScope): InstalledMod[] {
+  if (scope === 'enabled') return ownedMods.value.filter((mod) => mod.enabled);
+  if (scope === 'picked') return ownedMods.value.filter((mod) => pickedValid.value.includes(mod.folder));
+  return ownedMods.value;
+}
+
+function exportRowsOf(scope: ExportScope): ExportModRow[] {
+  return exportModsOf(scope).map((mod) => {
+    const linked = modLinks.value[mod.folder];
+    const modId = effectiveModId(mod);
+    // 每一项都重新拷贝成普通对象/普通数组：Vue 的响应式代理过不了 contextBridge 的结构化克隆，
+    // 直接丢过去只会得到「An object could not be cloned」
+    return {
+      folder: mod.folder,
+      name: mod.name,
+      version: mod.version,
+      author: mod.author,
+      enabled: mod.enabled,
+      orderIndex: mod.orderIndex,
+      bytes: mod.bytes,
+      requires: [...mod.requires],
+      loadAfter: [...mod.loadAfter],
+      nexus: modId === null ? null : { modId, url: linked?.url ?? mod.homepage ?? '' },
+      tags: [...tagsOf(mod.folder)],
+    };
+  });
+}
+
+/** 选中范围的大小：对话框上给个「共 N 个 · 约 X MB」，导出前心里有数 */
+function exportBytesOf(scope: ExportScope): number {
+  return exportModsOf(scope).reduce((sum, mod) => sum + (Number.isFinite(mod.bytes) ? mod.bytes : 0), 0);
+}
+
+/** 不到 1 MB 时按 KB 说：真实的小模组才几十 KB，写成「0.0 MB」等于没说话 */
+function exportSizeText(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return formatMb(bytes);
+}
+
+function exportScopeLabel(scope: ExportScope): string {
+  const n = exportModsOf(scope).length;
+  if (scope === 'enabled') return t('installed.exportScope.enabled', { n });
+  if (scope === 'picked') return t('installed.exportScope.picked', { n });
+  return t('installed.exportScope.all', { n });
+}
+
+/** 工具栏下拉的第一项：有勾选就默认导出勾选的，没勾选就是全部 */
+const EXPORT_MENU = computed(() => [
+  { label: t('installed.exportPack'), key: 'pack' },
+  { label: t('installed.exportTable'), key: 'table' },
+]);
+
+function openExportDialog(kind: 'pack' | 'table'): void {
+  const scope: ExportScope = pickedValid.value.length > 0 ? 'picked' : 'all';
+  // 一个模组都没有时不开弹窗：弹出来也是空的，还得再点一次才知道没东西可导
+  if (exportModsOf(scope).length === 0) {
+    notify(t('installed.exportEmpty'), 'err');
+    return;
+  }
+  if (kind === 'pack') {
+    exportPackScope.value = scope;
+    exportPackOpen.value = true;
+  } else {
+    exportTableScope.value = scope;
+    exportTableOpen.value = true;
+  }
+}
+
+async function runExportPack(): Promise<void> {
+  if (exportBusy.value) return;
+  const rows = exportRowsOf(exportPackScope.value);
+  if (rows.length === 0) {
+    notify(t('installed.exportEmpty'), 'err');
+    return;
+  }
+  exportBusy.value = true;
+  try {
+    const result = await window.api.exportModPack({
+      folders: rows.map((row) => row.folder),
+      includeFiles: exportPackFiles.value,
+      rows,
+    });
+    if (result.canceled) return; // 用户在保存框里点了取消，不算失败也不提示
+    if (!result.ok) {
+      notify(result.message ?? '导出失败', 'err');
+      return;
+    }
+    exportPackOpen.value = false;
+    notify(
+      t('installed.exportPackDone', {
+        name: result.name,
+        n: result.modCount ?? rows.length,
+        size: formatMb(result.bytes ?? 0),
+      }),
+      'ok',
+      6000,
+    );
+  } catch (err) {
+    notify((err as Error).message, 'err');
+  } finally {
+    exportBusy.value = false;
+  }
+}
+
+/** 表格的列：表头跟着界面语言走，列顺序和下面 exportTableRows 一一对应 */
+const EXPORT_TABLE_COLUMNS = [
+  'colName',
+  'colFolder',
+  'colVersion',
+  'colAuthor',
+  'colState',
+  'colOrder',
+  'colSize',
+  'colTags',
+  'colModId',
+  'colUrl',
+  'colRequires',
+  'colAfter',
+] as const;
+
+function exportTableHeaders(): string[] {
+  return EXPORT_TABLE_COLUMNS.map((key) => t(`installed.exportTableCols.${key}`));
+}
+
+function exportTableRows(scope: ExportScope): Array<Array<string | number | null>> {
+  return exportRowsOf(scope).map((row) => [
+    row.name,
+    row.folder,
+    row.version ?? '',
+    row.author ?? '',
+    row.enabled ? t('installed.exportTableCols.stateOn') : t('installed.exportTableCols.stateOff'),
+    row.orderIndex ?? '',
+    // 大小按 MB 保留一位，方便在表格里排序和对比
+    Number((row.bytes / 1024 / 1024).toFixed(1)),
+    row.tags.join(' / '),
+    row.nexus?.modId ?? '',
+    row.nexus?.url ?? '',
+    row.requires.join(' / '),
+    row.loadAfter.join(' / '),
+  ]);
+}
+
+async function runExportTable(): Promise<void> {
+  if (exportBusy.value) return;
+  const rows = exportTableRows(exportTableScope.value);
+  if (rows.length === 0) {
+    notify(t('installed.exportEmpty'), 'err');
+    return;
+  }
+  exportBusy.value = true;
+  try {
+    const result = await window.api.exportModTable({ headers: exportTableHeaders(), rows });
+    if (result.canceled) return;
+    if (!result.ok) {
+      notify(result.message ?? '导出失败', 'err');
+      return;
+    }
+    exportTableOpen.value = false;
+    notify(t('installed.exportTableDone', { name: result.name, n: result.rows ?? rows.length }), 'ok', 5000);
+  } catch (err) {
+    notify((err as Error).message, 'err');
+  } finally {
+    exportBusy.value = false;
+  }
+}
 const linkEditFor = ref<string | null>(null);
 const linkInput = ref('');
 const linkBusy = ref(false);
@@ -7199,6 +7392,20 @@ function onGlobalKey(event: KeyboardEvent): void {
               >
                 <Icon name="link" :size="14" /> {{ autoLinkBusy ? t('installed.autoLinking') : t('installed.autoLink') }}
               </AppButton>
+              <!-- 导出：整合包 / 表格。有勾选就先按勾选来，没勾选是全部。
+                   入口暂时藏着（EXPORT_ENABLED），等导出流程和引导做完再放开 -->
+              <n-dropdown
+                v-if="EXPORT_ENABLED"
+                trigger="click"
+                size="small"
+                :options="EXPORT_MENU"
+                @select="(key: string) => openExportDialog(key === 'table' ? 'table' : 'pack')"
+              >
+                <AppButton :disabled="exportBusy" :title="t('installed.exportTip')">
+                  <Icon name="package" :size="14" /> {{ t('installed.export') }}
+                  <Icon name="chevron-down" :size="12" />
+                </AppButton>
+              </n-dropdown>
               <AppButton
                 data-tour="check"
                 :disabled="updateBusy && !updateSilent"
@@ -7395,6 +7602,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                       <AppSwitch
                         :value="mod.enabled"
                         :loading="rowBusy"
+                        :show-label="false"
                         :title="mod.enabled ? t('installed.clickDisable') : t('installed.clickEnable')"
                         @update:value="toggleMod(mod)"
                         @click.stop
@@ -7556,7 +7764,6 @@ function onGlobalKey(event: KeyboardEvent): void {
                       <AppSwitch
                         :value="mod.enabled"
                         :loading="rowBusy"
-                        :show-label="false"
                         :title="mod.enabled ? t('installed.clickDisable') : t('installed.clickEnable')"
                         @update:value="toggleMod(mod)"
                         @click.stop
@@ -8355,6 +8562,78 @@ function onGlobalKey(event: KeyboardEvent): void {
             <AppButton :disabled="sortBusy" @click="sortPlan = null">{{ t('modals.cancel') }}</AppButton>
             <AppButton variant="primary" :disabled="sortBusy" @click="confirmAutoSort">
               {{ sortBusy ? t('modals.applying') : t('modals.applyOrder') }}
+            </AppButton>
+          </template>
+        </AppDialog>
+        <!-- 导出整合包：范围、是否带文件本体，落盘交给主进程 -->
+        <AppDialog
+          :open="exportPackOpen"
+          :title="t('installed.exportPackTitle')"
+          :sub="t('installed.exportPackDesc', { n: exportModsOf(exportPackScope).length, size: exportSizeText(exportBytesOf(exportPackScope)) })"
+          :busy="exportBusy"
+          @close="exportPackOpen = false"
+        >
+          <div class="export-field">
+            <div class="export-label">{{ t('installed.exportScopeLabel') }}</div>
+            <n-radio-group v-model:value="exportPackScope" size="small" class="export-range">
+              <n-radio value="all">{{ exportScopeLabel('all') }}</n-radio>
+              <n-radio value="enabled">{{ exportScopeLabel('enabled') }}</n-radio>
+              <n-radio value="picked" :disabled="pickedValid.length === 0">
+                {{ exportScopeLabel('picked') }}
+              </n-radio>
+            </n-radio-group>
+          </div>
+          <div class="export-field export-switch-row">
+            <div class="export-switch-text">
+              <div class="export-label">{{ t('installed.exportFiles') }}</div>
+              <div class="export-hint">{{ t('installed.exportFilesHint') }}</div>
+            </div>
+            <AppSwitch :value="exportPackFiles" :disabled="exportBusy" @update:value="(v: boolean) => (exportPackFiles = v)" />
+          </div>
+          <div class="export-warn">
+            <Icon name="alert" :size="13" />
+            <span>{{ t('installed.exportWarn') }}</span>
+          </div>
+          <template #footer>
+            <AppButton :disabled="exportBusy" @click="exportPackOpen = false">{{ t('modals.cancel') }}</AppButton>
+            <AppButton
+              variant="primary"
+              :disabled="exportBusy || exportModsOf(exportPackScope).length === 0"
+              @click="runExportPack"
+            >
+              {{ exportBusy ? t('installed.exportBusy') : t('installed.exportRun') }}
+            </AppButton>
+          </template>
+        </AppDialog>
+        <!-- 导出表格：CSV，Excel 双击就能打开，列固定、不做自定义 -->
+        <AppDialog
+          :open="exportTableOpen"
+          :title="t('installed.exportTableTitle')"
+          :sub="t('installed.exportTableDesc', { n: exportModsOf(exportTableScope).length })"
+          :busy="exportBusy"
+          @close="exportTableOpen = false"
+        >
+          <div class="export-field">
+            <div class="export-label">{{ t('installed.exportScopeLabel') }}</div>
+            <n-radio-group v-model:value="exportTableScope" size="small" class="export-range">
+              <n-radio value="all">{{ exportScopeLabel('all') }}</n-radio>
+              <n-radio value="enabled">{{ exportScopeLabel('enabled') }}</n-radio>
+              <n-radio value="picked" :disabled="pickedValid.length === 0">
+                {{ exportScopeLabel('picked') }}
+              </n-radio>
+            </n-radio-group>
+          </div>
+          <div class="export-hint export-columns">
+            {{ t('installed.exportTableColumns', { list: exportTableHeaders().join(' · ') }) }}
+          </div>
+          <template #footer>
+            <AppButton :disabled="exportBusy" @click="exportTableOpen = false">{{ t('modals.cancel') }}</AppButton>
+            <AppButton
+              variant="primary"
+              :disabled="exportBusy || exportModsOf(exportTableScope).length === 0"
+              @click="runExportTable"
+            >
+              {{ exportBusy ? t('installed.exportBusy') : t('installed.exportRun') }}
             </AppButton>
           </template>
         </AppDialog>

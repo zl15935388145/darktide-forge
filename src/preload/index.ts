@@ -120,6 +120,12 @@ const api = {
   nexusSearchPage: (keyword: string) => ipcRenderer.invoke('nexus:searchPage', keyword),
   /** nxm 请求：不带下载器，主进程直接把文件页开在系统浏览器里 */
   nxmDownload: (id: string) => ipcRenderer.invoke('nxm:download', id),
+  /** 导出整合包：folders 必须是 mods 下真实存在的目录名 */
+  exportModPack: (req: { folders: string[]; includeFiles: boolean; rows: unknown[] }) =>
+    ipcRenderer.invoke('export:modpack', req),
+  /** 导出表格：表头跟着界面语言走，主进程只负责转义与落盘 */
+  exportModTable: (req: { headers: string[]; rows: Array<Array<string | number | null>> }) =>
+    ipcRenderer.invoke('export:table', req),
   readModLinks: () => ipcRenderer.invoke('links:read'),
   setModLink: (folder: string, input: string) => ipcRenderer.invoke('links:set', folder, input),
   /** 把没编号的模组整体自动搜一遍（多条结果留空，唯一结果才认领） */

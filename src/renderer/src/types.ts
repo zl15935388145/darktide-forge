@@ -598,6 +598,46 @@ export interface ForgeApi {
     opened?: boolean;
   }>;
   onNxmChanged(handler: () => void): () => void;
+  /** 导出整合包：folders 必须是 mods 下真实存在的目录名 */
+  exportModPack(req: {
+    folders: string[];
+    includeFiles: boolean;
+    rows: Array<{
+      folder: string;
+      name: string;
+      version: string | null;
+      author: string | null;
+      enabled: boolean;
+      orderIndex: number | null;
+      bytes: number;
+      requires: string[];
+      loadAfter: string[];
+      nexus: { modId: number; url: string } | null;
+      tags: string[];
+    }>;
+  }): Promise<{
+    ok: boolean;
+    canceled?: boolean;
+    message?: string;
+    path?: string;
+    name?: string;
+    bytes?: number;
+    modCount?: number;
+    includeFiles?: boolean;
+  }>;
+  /** 导出表格（CSV）：表头由界面按当前语言给 */
+  exportModTable(req: {
+    headers: string[];
+    rows: Array<Array<string | number | null>>;
+  }): Promise<{
+    ok: boolean;
+    canceled?: boolean;
+    message?: string;
+    path?: string;
+    name?: string;
+    bytes?: number;
+    rows?: number;
+  }>;
   readModLinks(): Promise<{ ok: boolean; links: Record<string, { modId: number; url: string; at: number; auto?: boolean }> }>;
   setModLink(
     folder: string,

@@ -46,6 +46,15 @@ import { Logger } from './logger.ts';
 import { setMainLang, tm } from './i18n.ts';
 import { planFromEntries } from '../core/zipPlan.ts';
 import { modFilePageUrl } from '../core/download.ts';
+import {
+  buildCsv,
+  buildManifest,
+  buildPackReadme,
+  manifestJson,
+  packFileName,
+  tableFileName,
+  type ExportModRow,
+} from '../core/export.ts';
 import { checkForUpdates, currentState, downloadUpdate, initUpdater, installUpdate } from './updater.ts';
 import {
   buildModSearchQuery,
@@ -68,7 +77,8 @@ import {
 import { installMany, previewFolder, readArchive, readSourceMeta, uninstallMod } from '../core/install.ts';
 import { detectModLoader, installModLoader } from '../core/modLoader.ts';
 import { isInsideDir } from '../core/pathGuard.ts';
-import { configureSevenZip } from '../core/sevenZip.ts';
+import { configureSevenZip, findSevenZip } from '../core/sevenZip.ts';
+import { writeModPack } from '../core/packWriter.ts';
 import { parseModInfo, pendingUpdates, pickMainFile, planUpdates } from '../core/updates.ts';
 import type { ModInfo, UpdateRow, VersionRef } from '../core/updates.ts';
 import { pickItemsFromDrop } from '../core/dropPaths.ts';
@@ -3052,6 +3062,125 @@ function registerIpc(): void {
     await shell.openExternal(url);
     logInfo('nxm 请求转交浏览器', { modId: item.modId, fileId: item.fileId });
     return { ok: true, opened: true, message: '已在浏览器打开文件页，点 Slow download 下载后拖进本程序安装', modPageUrl: url };
+  });
+
+  /* ---------------- 导出：整合包 / 表格 ----------------
+   * 这里只做「校验 + 弹保存框 + 交任务」；真正的打包在 core/packWriter.ts，
+   * 那边能用临时目录跑真打包，验证包里到底有什么。
+   */
+
+  interface ExportPackRequest {
+    folders: string[];
+    includeFiles: boolean;
+    rows: ExportModRow[];
+  }
+
+  ipcMain.handle('export:modpack', async (event, req: ExportPackRequest) => {
+    const { gamePath } = await loadSettings();
+    if (!gamePath) return { ok: false, message: '还没设置游戏目录' };
+    const dir = modsDir(gamePath);
+    if (!existsSync(dir)) return { ok: false, message: 'mods 目录不存在，先确认游戏路径' };
+
+    const folders = Array.isArray(req?.folders) ? req.folders.filter((f) => typeof f === 'string') : [];
+    if (folders.length === 0) return { ok: false, message: '没有可导出的模组' };
+    if (folders.length > 500) return { ok: false, message: '一次最多导出 500 个模组' };
+    for (const folder of folders) {
+      // 目录名一律重新校验：渲染进程传来的字符串不能直接当路径用
+      if (!isSafeFolderName(folder)) return { ok: false, message: `目录名不合法：${folder.slice(0, 60)}` };
+      if (!existsSync(join(dir, folder))) return { ok: false, message: `找不到 mods/${folder}，刷新一下列表` };
+    }
+    const includeFiles = req?.includeFiles !== false;
+
+    // 清单只认这些目录，多出来的行一律丢掉，免得「清单里有、包里没有」
+    const wanted = new Set(folders.map((f) => f.toLowerCase()));
+    const rows = (Array.isArray(req?.rows) ? req.rows : []).filter(
+      (row) => row && typeof row.folder === 'string' && wanted.has(row.folder.toLowerCase()),
+    );
+
+    const manifest = buildManifest(rows, {
+      toolVersion: app.getVersion(),
+      exportedAt: new Date().toISOString(),
+      includeFiles,
+    });
+
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const now = new Date();
+    const options = {
+      title: '导出模组整合包',
+      defaultPath: join(app.getPath('documents'), packFileName(now)),
+      filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }],
+    };
+    const answer = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
+    if (answer.canceled || !answer.filePath) return { ok: false, canceled: true };
+
+    const target = answer.filePath;
+    const tool = findSevenZip('zip');
+    // 估算体积取扫描结果里的 bytes，不再去磁盘上重算一遍
+    const estimatedBytes = includeFiles
+      ? rows.reduce((sum, row) => sum + (Number.isFinite(row.bytes) ? row.bytes : 0), 0)
+      : 0;
+
+    const written = await writeModPack({
+      modsDir: dir,
+      orderFile: orderFile(gamePath),
+      folders,
+      includeFiles,
+      manifest: manifestJson(manifest),
+      readme: buildPackReadme(manifest),
+      target,
+      sevenZipExe: tool && tool.kind === '7z' ? tool.exe : null,
+      estimatedBytes,
+    });
+    if (!written.ok) {
+      logWarn('导出整合包失败', { error: written.message });
+      return { ok: false, message: written.message };
+    }
+
+    logInfo('导出整合包', { files: folders.length, includeFiles, bytes: written.bytes });
+    return {
+      ok: true,
+      path: target,
+      name: basename(target),
+      bytes: written.bytes,
+      modCount: folders.length,
+      includeFiles,
+    };
+  });
+
+  ipcMain.handle('export:table', async (event, req: { headers: string[]; rows: Array<Array<string | number | null>> }) => {
+    const headers = (Array.isArray(req?.headers) ? req.headers : []).filter(
+      (h): h is string => typeof h === 'string' && h.length > 0,
+    );
+    if (headers.length === 0) return { ok: false, message: '没有表头' };
+    const rows = Array.isArray(req?.rows) ? req.rows.slice(0, 20000) : [];
+    if (rows.length === 0) return { ok: false, message: '没有可导出的模组' };
+
+    // 单元格只留字符串和数字：渲染进程理论上不会传别的，这里兜一层
+    const clean = rows.map((row) =>
+      (Array.isArray(row) ? row : []).slice(0, headers.length).map((cell) =>
+        typeof cell === 'string' || typeof cell === 'number' ? cell : null,
+      ),
+    );
+    const csv = buildCsv(headers, clean);
+
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options = {
+      title: '导出模组表格',
+      defaultPath: join(app.getPath('documents'), tableFileName(new Date())),
+      filters: [{ name: 'CSV 表格', extensions: ['csv'] }],
+    };
+    const answer = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
+    if (answer.canceled || !answer.filePath) return { ok: false, canceled: true };
+
+    try {
+      await writeFile(answer.filePath, csv, 'utf8');
+      const info = await stat(answer.filePath);
+      logInfo('导出模组表格', { rows: clean.length, bytes: info.size });
+      return { ok: true, path: answer.filePath, name: basename(answer.filePath), bytes: info.size, rows: clean.length };
+    } catch (err) {
+      logWarn('导出模组表格失败', { error: (err as Error).message });
+      return { ok: false, message: (err as Error).message };
+    }
   });
 
   /* ---------------- 翻译 ---------------- */
