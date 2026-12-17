@@ -450,8 +450,8 @@ export function checkDiagnose(facts: DiagnoseFacts): DiagnoseResult {
         key: 'rulesOff',
         title: '社区规则表还没导入',
         detail:
-          '过时模组、互斥冲突、必装前置这几类检查要靠一份社区维护的规则表。程序不附带它，需要你自己从上游取回 JSON 再导入。',
-        fix: '设置 → 账号 → 数据源 → 社区规则包，点「去上游拿」在浏览器里取回 JSON，再用「导入规则包」选进来。',
+          '过时模组、互斥冲突、必装前置这几类检查要靠一份社区维护的规则表。程序不附带它，需要点「去下载」取回 JSON 再导入。',
+        fix: '设置 → 账号 → 数据源 → 社区规则包，点「去下载」打开上游页面，点右上角「Download raw file」保存 JSON，再用「导入规则包」选进来。',
         action: { kind: 'goto', label: '去导入规则包', view: 'settings', key: 'gotoRulesPack' },
       });
     } else if (facts.modCount > 0) {

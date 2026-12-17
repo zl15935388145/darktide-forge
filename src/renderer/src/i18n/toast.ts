@@ -328,8 +328,11 @@ const EN: Record<string, string> = {
   '已关闭：点 × 直接退出': 'Off — the × button quits the app',
   '已切到离线翻译，不联网、不花钱': 'Switched to offline translation — no network, no cost',
   '已切到有道智云，注意按次计费': 'Switched to Youdao Cloud — billed per request',
-  '已在浏览器打开规则文件页面，右键「Raw → 另存为」拿到 JSON 再导入':
-    'Opened the rules file page in your browser — right-click "Raw → Save as" for the JSON, then import it',
+  '已在浏览器打开规则表下载页：点右上角「Download raw file」保存 JSON，再回来导入':
+    'Opened the rules table download page — click "Download raw file" to save the JSON, then import it here',
+  '已在浏览器打开中文名库下载页：点右上角「Download raw file」保存 JSON，再回来导入':
+    'Opened the mod database download page — click "Download raw file" to save the JSON, then import it here',
+  '打开下载页失败': 'Could not open the download page',
   '免费账号': 'free tier',
   '高级会员': 'premium',
   '未知原因': 'unknown reason',

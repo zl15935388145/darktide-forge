@@ -40,8 +40,8 @@ const api = {
   rulesImport: (file?: string) => ipcRenderer.invoke('rules:import', file),
   /** 移除本机规则包 */
   rulesClear: () => ipcRenderer.invoke('rules:clear'),
-  /** 在浏览器里打开上游规则文件页面（程序不代为下载） */
-  rulesOpenSource: () => ipcRenderer.invoke('rules:openSource'),
+  /** 在浏览器里打开上游数据文件的页面（规则表 / 中文名库；程序不代为下载） */
+  openDataSource: (kind: 'rules' | 'modDb') => ipcRenderer.invoke('data:openSource', kind),
   /** 裁掉指向已不存在模组的本地缓存条目（手填信息 / N 网元数据 / 封面） */
   pruneOrphanCaches: () => ipcRenderer.invoke('cache:prune'),
   /** 把「必须排最前」的模组整体前置 */

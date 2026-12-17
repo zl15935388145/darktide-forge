@@ -266,6 +266,15 @@ interface RulesStore {
 const rulesFile = (): string => join(app.getPath('userData'), 'community-rules.json');
 let rulesStoreCache: RulesStore | null | undefined;
 
+/**
+ * 上游数据文件的页面地址：社区规则表、模组中文名库都在同一个上游目录里。
+ * 白名单键，别的值一律不认 —— 免得这个 IPC 被当成「打开任意网址」的通道。
+ */
+const DATA_SOURCE_URLS: Record<string, string> = {
+  rules: 'https://github.com/xsSplater/Darktide-Servo-Modquisitor-2/blob/main/SortingRules_and_ModDatabase/mandatory_obsolete_incompatible_dependencies.json',
+  modDb: 'https://github.com/xsSplater/Darktide-Servo-Modquisitor-2/blob/main/SortingRules_and_ModDatabase/mod_database.json',
+};
+
 /** 界面上要显示的状态：导没导入、版本、各类规则条数 */
 function rulesStatusOf(store: RulesStore | null): {
   ok: true;
@@ -2131,14 +2140,15 @@ function registerIpc(): void {
   });
 
   /**
-   * 打开上游规则文件的页面。
+   * 打开上游数据文件的下载页（规则表 / 模组中文名库）。
    *
    * 规则表是别人 GPL-3.0 的作品，程序不代为下载也不代为分发：这里只是把地址交给系统浏览器，
-   * 用户自己在页面上点 Raw / Download，拿到文件后再用上面的导入按钮选进来。
+   * 用户自己在页面上点「Download raw file」，拿到文件后再用上面的导入按钮选进来。
+   * 两个文件在同一个上游目录里；只认白名单里的键，别让它变成「打开任意网址」的通道。
    */
-  ipcMain.handle('rules:openSource', async () => {
-    const url =
-      'https://github.com/xsSplater/Darktide-Servo-Modquisitor-2/blob/main/SortingRules_and_ModDatabase/mandatory_obsolete_incompatible_dependencies.json';
+  ipcMain.handle('data:openSource', async (_e, kind: string) => {
+    const url = DATA_SOURCE_URLS[kind];
+    if (!url) return { ok: false, message: '未知的数据类型' };
     await shell.openExternal(url);
     return { ok: true, url };
   });

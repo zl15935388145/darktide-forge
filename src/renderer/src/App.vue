@@ -1814,10 +1814,23 @@ async function clearRulesPack(): Promise<void> {
   }
 }
 /** 去上游页面自己拿那份 JSON（程序不代为下载、不代为分发） */
-async function openRulesPackFolder(): Promise<void> {
-  const result = await window.api.rulesOpenSource();
-  if (result.ok) notify('已在浏览器打开规则文件页面，右键「Raw → 另存为」拿到 JSON 再导入', 'ok', 5200);
+/** 「去下载」：把上游文件页交给浏览器，用户点页面上的 Download raw file 拿 JSON 再导入 */
+async function openSourcePage(kind: 'rules' | 'modDb'): Promise<void> {
+  const result = await window.api.openDataSource(kind);
+  if (!result.ok) {
+    notify(result.message ?? '打开下载页失败', 'err');
+    return;
+  }
+  notify(
+    kind === 'rules'
+      ? '已在浏览器打开规则表下载页：点右上角「Download raw file」保存 JSON，再回来导入'
+      : '已在浏览器打开中文名库下载页：点右上角「Download raw file」保存 JSON，再回来导入',
+    'ok',
+    5600,
+  );
 }
+const openRulesPackFolder = (): Promise<void> => openSourcePage('rules');
+const openModDbSource = (): Promise<void> => openSourcePage('modDb');
 /** 冲突里禁掉其中一个；两个按钮文案分别对应 a / b */
 async function disableRuleMod(folder: string): Promise<void> {
   if (rulesBusy.value) return;
@@ -6947,6 +6960,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                     <AppButton variant="primary" :loading="modDbBusy" @click="importModDb()">
                       {{ modDb.imported ? t('settings.rows.modDbReimport') : t('settings.rows.modDbImport') }}
                     </AppButton>
+                    <AppButton :disabled="modDbBusy" @click="openModDbSource">{{ t('settings.rows.modDbGet') }}</AppButton>
                     <n-popconfirm v-if="modDb.imported" @positive-click="clearModDb">
                       <template #trigger>
                         <AppButton :disabled="modDbBusy">{{ t('settings.rows.modDbRemove') }}</AppButton>

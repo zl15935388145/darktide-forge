@@ -480,7 +480,8 @@ export interface ForgeApi {
   rulesStatus(): Promise<RulesStatus>;
   rulesImport(file?: string): Promise<RulesStatus & { canceled?: boolean }>;
   rulesClear(): Promise<{ ok: boolean }>;
-  rulesOpenSource(): Promise<{ ok: boolean; url?: string }>;
+  /** 打开上游数据文件的页面：rules = 社区规则表，modDb = 模组中文名库 */
+  openDataSource(kind: 'rules' | 'modDb'): Promise<{ ok: boolean; url?: string; message?: string }>;
   /** 裁掉指向已不存在模组的本地缓存条目（手填信息 / N 网元数据 / 封面），返回各样删了多少 */
   pruneOrphanCaches(): Promise<{ overrides: number; meta: number; covers: number }>;
   /** 把「必须排最前」的模组整体前置 */
