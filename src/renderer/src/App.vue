@@ -5145,6 +5145,11 @@ const TOUR_STEPS: TourStep[] = [
 const tourOpen = ref(false);
 const tourIndex = ref(0);
 const tourRect = ref<{ x: number; y: number; w: number; h: number } | null>(null);
+/**
+ * 目标怎么等都等不到（比如列表里还一个模组都没有，`.trow` 根本不存在）。
+ * 这时候别再憋着不显示，退回居中把话说完。
+ */
+const tourFallback = ref(false);
 /** 引导会把页面切来切去，结束时要回到进来之前那一页 */
 let tourReturnView: (typeof VIEW_KEYS)[number] | null = null;
 /** 连点「下一步」时，上一轮还没跑完的定位要作废，否则会把旧坐标盖回来 */
@@ -5154,29 +5159,57 @@ const tourStep = computed<TourStep | null>(() => TOUR_STEPS[tourIndex.value] ?? 
 const tourIsLast = computed(() => tourIndex.value >= TOUR_STEPS.length - 1);
 
 /**
- * 量高亮位置。列表是异步扫描出来的，刚切页面时 `.trow` 可能还不存在，
- * 所以给几次重试（每次 260ms），最多等将近 1 秒；等不到就不高亮、卡片居中。
+ * 量一次目标并写坐标。元素不在、或还是 0 尺寸，就返回 false 让调用方再等。
+ *
+ * 已经在视口里的元素不滚动：引导是从上往下走的，多数目标本来就看得见，
+ * 无谓地滚一下只会让画面自己抖一次。
+ */
+function placeTour(selector: string): boolean {
+  const el = document.querySelector<HTMLElement>(selector);
+  if (!el) return false;
+
+  const before = el.getBoundingClientRect();
+  if (before.width === 0 && before.height === 0) return false;
+  const visible = before.top >= 8 && before.bottom <= window.innerHeight - 8;
+  if (!visible) {
+    el.scrollIntoView({ block: 'center', inline: 'nearest' });
+    const after = el.getBoundingClientRect();
+    if (after.width === 0 && after.height === 0) return false;
+    tourRect.value = { x: after.left, y: after.top, w: after.width, h: after.height };
+    return true;
+  }
+
+  tourRect.value = { x: before.left, y: before.top, w: before.width, h: before.height };
+  return true;
+}
+
+/**
+ * 量高亮位置。
+ *
+ * 顺序很重要：先同步试一次，命中就立刻定位 —— 目标大多已经在页面上，
+ * 白等一百多毫秒，用户看到的就是卡片先在屏幕正中站一下再飞过去。
+ * 只有列表（.trow）这种要等扫描结果的，才走后面的重试。
  */
 async function measureTour(): Promise<void> {
   const token = ++tourToken;
   tourRect.value = null;
+  tourFallback.value = false;
   const step = tourStep.value;
   if (!step?.target) return;
 
+  await nextTick();
+  if (token !== tourToken) return;
+  if (placeTour(step.target)) return;
+
+  // 异步扫描出来的目标：给几次重试（每次 260ms），最多等将近 1 秒
   for (let attempt = 0; attempt < 4; attempt += 1) {
-    await nextTick();
     await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 140 : 260));
     if (token !== tourToken) return;
-    const el = document.querySelector<HTMLElement>(step.target);
-    if (!el) continue;
-    el.scrollIntoView({ block: 'center', inline: 'nearest' });
-    await new Promise((resolve) => setTimeout(resolve, 70));
-    if (token !== tourToken) return;
-    const box = el.getBoundingClientRect();
-    if (box.width === 0 && box.height === 0) continue;
-    tourRect.value = { x: box.left, y: box.top, w: box.width, h: box.height };
-    return;
+    if (placeTour(step.target)) return;
   }
+
+  // 实在没有这个元素：卡片居中把这一步讲完，而不是一直藏着
+  if (token === tourToken) tourFallback.value = true;
 }
 
 async function goTourStep(next: number): Promise<void> {
@@ -5200,6 +5233,7 @@ async function endTour(): Promise<void> {
   if (!tourOpen.value) return;
   tourOpen.value = false;
   tourRect.value = null;
+  tourFallback.value = false;
   tourToken += 1;
   if (tourReturnView) view.value = tourReturnView;
   tourReturnView = null;
@@ -8201,7 +8235,7 @@ function onGlobalKey(event: KeyboardEvent): void {
              遮罩靠 box-shadow 铺满窗口，点击整层拦截，避免引导期间误操作下面的界面 -->
         <div v-if="tourOpen && tourStep" class="tour" :class="{ 'no-hole': !tourRect }">
           <div v-if="tourRect" class="tour-hole" :style="tourHoleStyle"></div>
-          <div class="tour-card" :class="{ centered: !tourRect }" :style="tourCardStyle">
+          <div class="tour-card" :class="{ centered: !tourRect, aiming: Boolean(tourStep.target) && !tourRect && !tourFallback }" :style="tourCardStyle">
             <div class="tour-head">
               <span class="tour-count">{{ tourIndex + 1 }} / {{ TOUR_STEPS.length }}</span>
               <button class="tour-skip" @click="endTour()">{{ t('tour.skip') }}</button>

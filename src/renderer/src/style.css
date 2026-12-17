@@ -4857,7 +4857,15 @@ input[type='checkbox'] {
   background: var(--panel);
   border: 1px solid color-mix(in srgb, var(--brass) 42%, var(--line));
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
-  transition: left 0.16s ease, top 0.16s ease;
+  /* 只过渡透明度：位置是量准了一次性到位的，用位移过渡反而会看到卡片「飞」过去 */
+  transition: opacity 0.12s ease;
+}
+
+/* 有目标但还没量到位置：先藏着。
+   原来这里会让卡片先以「居中」形态露一下再跳到目标旁边，切换步骤时闪得厉害 */
+.tour-card.aiming {
+  opacity: 0;
+  transition: none;
 }
 
 /* 没有可高亮的目标（欢迎页、结束页，或者列表是空的）：卡片居中 */
