@@ -4,6 +4,7 @@
  * 只读，不改任何文件 —— 扫描永远由用户显式触发或启动时执行，
  * 因为 mods 目录可能有几十 GB（含音频类模组），悄悄扫是性能事故。
  */
+import type { Dirent } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { InstalledMod } from './types.ts';
@@ -113,91 +114,174 @@ export function parseModMeta(source: string): ModMeta {
   };
 }
 
-async function findModFile(dir: string, folder: string): Promise<string | null> {
-  const candidates = [`${folder}.mod`, `${folder.toLowerCase()}.mod`, `${folder.toUpperCase()}.mod`];
-  for (const c of candidates) {
-    const p = join(dir, c);
-    if (await stat(p).then((s) => s.isFile()).catch(() => false)) return p;
-  }
-  // 目录名和 .mod 文件名对不上的情况（手动解压很常见），退化成找任意一个 .mod
-  const files = await readdir(dir).catch(() => [] as string[]);
-  const anyMod = files.find((f) => f.toLowerCase().endsWith('.mod'));
-  return anyMod ? join(dir, anyMod) : null;
+/** 有上限的并发：mods 目录几百个时也不会一次把文件句柄打满 */
+async function mapLimit<T, R>(items: readonly T[], limit: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const run = async (): Promise<void> => {
+    for (;;) {
+      const index = next++;
+      if (index >= items.length) return;
+      out[index] = await worker(items[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+  return out;
 }
 
-async function measure(dir: string): Promise<{ fileCount: number; bytes: number; truncated: boolean }> {
+/**
+ * 从已读到的目录项里找 `.mod` 和 `info.json`，不再为每个候选名单独 stat。
+ * Windows 文件系统不区分大小写，readdir 返回的可能是任意大小写，所以先比原名，
+ * 再在 win32 上按小写兜一次；其它平台沿用「任意一个 .mod 兜底」的老逻辑。
+ */
+function findModEntry(entries: readonly Dirent[], folder: string): Dirent | null {
+  const exact = new Map<string, Dirent>();
+  for (const entry of entries) exact.set(entry.name, entry);
+  const candidates = [`${folder}.mod`, `${folder.toLowerCase()}.mod`, `${folder.toUpperCase()}.mod`];
+  for (const name of candidates) {
+    const hit = exact.get(name);
+    if (hit && !hit.isDirectory()) return hit;
+  }
+  if (process.platform === 'win32') {
+    const want = `${folder.toLowerCase()}.mod`;
+    const hit = entries.find((e) => !e.isDirectory() && e.name.toLowerCase() === want);
+    if (hit) return hit;
+  }
+  // 目录名和 .mod 文件名对不上的情况（手动解压很常见），退化成找任意一个 .mod
+  return entries.find((e) => !e.isDirectory() && e.name.toLowerCase().endsWith('.mod')) ?? null;
+}
+
+function findInfoEntry(entries: readonly Dirent[]): Dirent | null {
+  for (const entry of entries) {
+    if (entry.name === 'info.json' && !entry.isDirectory()) return entry;
+  }
+  if (process.platform === 'win32') {
+    return entries.find((e) => !e.isDirectory() && e.name.toLowerCase() === 'info.json') ?? null;
+  }
+  return null;
+}
+
+async function readModInfoFromEntries(
+  dir: string,
+  entries: readonly Dirent[],
+): Promise<ModInfo> {
+  const entry = findInfoEntry(entries);
+  // 通常模组根本没有 info.json：用目录项就能直接跳过，省一次必败的 stat
+  if (!entry) return { ...EMPTY_INFO };
+  const file = join(dir, entry.name);
+  const info = await stat(file).catch(() => null);
+  if (!info || !info.isFile() || info.size === 0 || info.size > INFO_MAX_BYTES) return { ...EMPTY_INFO };
+  return parseModInfoText(await readFile(file, 'utf8').catch(() => ''));
+}
+
+function parseModInfoText(text: string): ModInfo {
+  if (!text) return { ...EMPTY_INFO };
+  try {
+    return parseModInfo(JSON.parse(text) as unknown);
+  } catch {
+    return { ...EMPTY_INFO };
+  }
+}
+
+async function measureFromEntries(
+  dir: string,
+  rootEntries: readonly Dirent[],
+): Promise<{ fileCount: number; bytes: number; truncated: boolean }> {
   let fileCount = 0;
   let bytes = 0;
   let truncated = false;
 
-  async function walk(current: string, depth: number): Promise<void> {
+  /** 同一层文件的 stat 并发发出去；目录仍按顺序递归，命中上限就立刻停 */
+  async function walk(current: string, depth: number, items: readonly Dirent[]): Promise<void> {
     if (truncated) return;
-    const items = await readdir(current, { withFileTypes: true }).catch(() => []);
+    const subdirs: Dirent[] = [];
+    const files: Dirent[] = [];
     for (const item of items) {
-      if (truncated) return;
-      const full = join(current, item.name);
       if (item.isDirectory()) {
-        if (depth >= MAX_DEPTH) continue;
-        await walk(full, depth + 1);
+        if (depth < MAX_DEPTH) subdirs.push(item);
       } else if (item.isFile()) {
-        const s = await stat(full).catch(() => null);
-        if (!s) continue;
+        files.push(item);
+      }
+    }
+    if (files.length > 0) {
+      const remaining = Math.max(0, MAX_FILES - fileCount);
+      const batch = files.slice(0, remaining);
+      const sizes = await Promise.all(
+        batch.map((item) => stat(join(current, item.name)).then((s) => s.size).catch(() => null)),
+      );
+      for (const size of sizes) {
+        if (size === null) continue;
         fileCount++;
-        bytes += s.size;
+        bytes += size;
         if (fileCount >= MAX_FILES) {
           truncated = true;
           return;
         }
       }
+      if (files.length > batch.length) {
+        truncated = true;
+        return;
+      }
+    }
+    for (const sub of subdirs) {
+      if (truncated) return;
+      const child = join(current, sub.name);
+      const childItems = await readdir(child, { withFileTypes: true }).catch(() => [] as Dirent[]);
+      await walk(child, depth + 1, childItems);
     }
   }
 
-  await walk(dir, 0);
+  await walk(dir, 0, rootEntries);
   return { fileCount, bytes, truncated };
 }
 
+async function scanOneMod(modsDir: string, folder: string, options: ScanOptions): Promise<InstalledMod> {
+  const dir = join(modsDir, folder);
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => [] as Dirent[]);
+  const modEntry = findModEntry(entries, folder);
+  const modFile = modEntry ? join(dir, modEntry.name) : null;
+  const source = modFile ? await readFile(modFile, 'utf8').catch(() => '') : '';
+  const meta = modFile
+    ? parseModMeta(source)
+    : { name: null, version: null, author: null, hasModFile: false };
+  // .mod 已经读进来了，依赖顺便解析，不额外读盘
+  const deps = modFile ? parseModDependencies(source) : { ...EMPTY_DEPENDENCY };
+  const info = await readModInfoFromEntries(dir, entries);
+  const size = await measureFromEntries(dir, entries);
+
+  const order = options.order.get(folder.toLowerCase());
+  // info.json 是 DML 正式约定的元数据，比 .mod 里零散声明的字面量更靠谱；
+  // 两样都没有时只能用目录名顶，但「用 N 网补全」要靠 nameSource 认出这种情况
+  const nameSource: 'info' | 'mod' | 'folder' = info.name ? 'info' : meta.name ? 'mod' : 'folder';
+  return {
+    folder,
+    path: dir,
+    name: info.name ?? meta.name ?? basename(folder),
+    nameSource,
+    version: info.version ?? meta.version,
+    author: info.author ?? meta.author,
+    description: info.description,
+    homepage: info.homepage,
+    hasModFile: Boolean(modFile),
+    fileCount: size.fileCount,
+    bytes: size.bytes,
+    enabled: order?.enabled ?? false,
+    orderIndex: order ? order.index + 1 : null,
+    requires: deps.requires,
+    loadAfter: deps.loadAfter,
+    loadBefore: deps.loadBefore,
+  };
+}
+
+/** 同时扫多少个模组目录：够掩盖 4 线程 libuv 的 I/O 等待，又不会把磁盘打满 */
+const SCAN_CONCURRENCY = 16;
+
 export async function scanMods(modsDir: string, options: ScanOptions): Promise<InstalledMod[]> {
-  const dirents = await readdir(modsDir, { withFileTypes: true }).catch(() => []);
-  const result: InstalledMod[] = [];
-
-  for (const dirent of dirents) {
-    if (!dirent.isDirectory()) continue;
-    if (dirent.name.startsWith('.')) continue;
-
-    const dir = join(modsDir, dirent.name);
-    const modFile = await findModFile(dir, dirent.name);
-    const source = modFile ? await readFile(modFile, 'utf8').catch(() => '') : '';
-    const meta = modFile
-      ? parseModMeta(source)
-      : { name: null, version: null, author: null, hasModFile: false };
-    // .mod 已经读进来了，依赖顺便解析，不额外读盘
-    const deps = modFile ? parseModDependencies(source) : { ...EMPTY_DEPENDENCY };
-    const info = await readModInfo(dir);
-    const size = await measure(dir);
-
-    const order = options.order.get(dirent.name.toLowerCase());
-    // info.json 是 DML 正式约定的元数据，比 .mod 里零散声明的字面量更靠谱；
-    // 两样都没有时只能用目录名顶，但「用 N 网补全」要靠 nameSource 认出这种情况
-    const nameSource: 'info' | 'mod' | 'folder' = info.name ? 'info' : meta.name ? 'mod' : 'folder';
-    result.push({
-      folder: dirent.name,
-      path: dir,
-      name: info.name ?? meta.name ?? basename(dirent.name),
-      nameSource,
-      version: info.version ?? meta.version,
-      author: info.author ?? meta.author,
-      description: info.description,
-      homepage: info.homepage,
-      hasModFile: Boolean(modFile),
-      fileCount: size.fileCount,
-      bytes: size.bytes,
-      enabled: order?.enabled ?? false,
-      orderIndex: order ? order.index + 1 : null,
-      requires: deps.requires,
-      loadAfter: deps.loadAfter,
-      loadBefore: deps.loadBefore,
-    });
-  }
+  const dirents = await readdir(modsDir, { withFileTypes: true }).catch(() => [] as Dirent[]);
+  const folders = dirents
+    .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
+    .map((d) => d.name);
+  const result = await mapLimit(folders, SCAN_CONCURRENCY, (folder) => scanOneMod(modsDir, folder, options));
 
   // 已登记的按顺序排，未登记的按名字排在后面 —— 用户扫一眼就能发现漏登记的
   return result.sort((a, b) => {
@@ -231,11 +315,14 @@ export interface GameProbe {
 
 export async function probeGame(root: string): Promise<GameProbe> {
   const modsDir = join(root, 'mods');
-  const hasDml = await stat(join(root, 'binaries', 'mod_loader')).then(() => true).catch(() => false);
-  const hasDmf = await stat(join(modsDir, 'dmf')).then((s) => s.isDirectory()).catch(() => false);
-  const hasToggleScript = await stat(join(root, 'toggle_darktide_mods.bat')).then(() => true).catch(() => false);
   const bundleDir = join(root, 'bundle');
-  const bundleFiles = await readdir(bundleDir).catch(() => [] as string[]);
+  // 四项探测互不依赖：并发发出去，别一次次等磁盘往返
+  const [hasDml, hasDmf, hasToggleScript, bundleFiles] = await Promise.all([
+    stat(join(root, 'binaries', 'mod_loader')).then(() => true).catch(() => false),
+    stat(join(modsDir, 'dmf')).then((s) => s.isDirectory()).catch(() => false),
+    stat(join(root, 'toggle_darktide_mods.bat')).then(() => true).catch(() => false),
+    readdir(bundleDir).catch(() => [] as string[]),
+  ]);
   const lower = bundleFiles.map((f) => f.toLowerCase());
   const hasBundlePatch = lower.includes('bundle_database.data.bak');
   const hasPatchFile = lower.some((f) => f.includes('.patch_'));

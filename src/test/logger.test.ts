@@ -107,6 +107,34 @@ test('日志：readDay 去掉 BOM、丢掉空行', async () => {
   }
 });
 
+test('日志：清空全部历史、丢弃缓冲，之后可重新写入', async () => {
+  const dir = await tempDir();
+  try {
+    const old = join(dir, 'darktide-forge-2020-01-01.log');
+    await writeFile(old, '旧日志\n', 'utf8');
+    const logger = new Logger(dir);
+    logger.info('已落盘');
+    await logger.flush();
+    logger.info('缓冲里还没落盘');
+    const cleared = await logger.clearAll();
+    assert.equal(cleared.files, 2, '当天 + 历史两个文件都应删掉');
+    assert.ok(cleared.bytes > 0);
+    assert.equal((await logger.files()).length, 0);
+    assert.equal(logger.recent().length, 0);
+    // 清理前没落盘的那条不能随后又被定时器写回来
+    logger.info('清理后的新日志');
+    await logger.flush();
+    const left = await logger.files();
+    assert.equal(left.length, 1);
+    const raw = await readFile(logger.currentFile, 'utf8');
+    assert.equal(raw.charCodeAt(0), 0xfeff);
+    assert.match(raw, /清理后的新日志/);
+    assert.equal(raw.includes('缓冲里还没落盘'), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('日志：清空当天只删当天文件，历史留着', async () => {
   const dir = await tempDir();
   try {

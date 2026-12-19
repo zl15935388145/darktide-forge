@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import type {
   AutoLinkSummary,
+  CacheCleanResult,
+  CacheCleanupKind,
+  CacheStatsResponse,
   DiagnoseGroup,
   DiagnoseItem,
   DiagnoseStatus,
   GameProbe,
   InstalledMod,
   InstallPreview,
-  InstallResult,
   LinkCandidate,
   LinkCandidateSeed,
+  LinkMiss,
   LoaderInstallResult,
   LogLine,
   ModSource,
@@ -36,14 +39,12 @@ import { mergeNetDetail } from '../../core/netDetail.ts';
 import { sortUpdateRows } from '../../core/updates.ts';
 import { isReservedFolder } from '../../core/reserved.ts';
 import { moveMods, type MovePosition } from '../../core/moveMods.ts';
-import { OFFLINE_MODEL_BYTES, formatMb, offlineStateText } from '../../core/offlineTranslate.ts';
+import { OFFLINE_MODEL_BYTES, formatMb } from '../../core/offlineTranslate.ts';
 import type { ExportModRow } from '../../core/export.ts';
 import {
-  NAlert,
   NCheckbox,
   NConfigProvider,
   NDropdown,
-  NEmpty,
   NInput,
   NPopconfirm,
   NPopover,
@@ -52,7 +53,6 @@ import {
   NRadioGroup,
   NSelect,
   NSlider,
-  NTooltip,
   darkTheme,
   dateEnUS,
   dateZhCN,
@@ -505,8 +505,6 @@ watch(selected, () => {
   lightboxSrc.value = null;
   lightboxLabel.value = null;
   lightboxOrigin.value = null;
-  // 分类输入框也清掉，不然上个模组没提交的分类会跟着串过来
-  detailTagDraft.value = '';
 });
 /** 详情封面放大：存当前放大的图地址；fit 为 true 表示整图适配屏幕，点一下切成原尺寸可拖看 */
 const lightboxSrc = ref<string | null>(null);
@@ -1219,7 +1217,7 @@ function fixPageOf(_folder: string): 'order' {
 function gotoTab(page: 'order'): void {
   view.value = page;
 }
-type ModFilterKey = 'all' | 'enabled' | 'disabled' | 'update' | 'problem' | 'unlinked' | 'unlisted';
+type ModFilterKey = 'all' | 'enabled' | 'disabled' | 'update' | 'problem' | 'unlinked' | 'markedLink' | 'unlisted';
 const MOD_FILTERS: { key: ModFilterKey; label: string }[] = [
   { key: 'all', label: 'installed.filterAll' },
   { key: 'enabled', label: 'installed.filterEnabled' },
@@ -1228,6 +1226,8 @@ const MOD_FILTERS: { key: ModFilterKey; label: string }[] = [
   { key: 'problem', label: 'installed.filterProblem' },
   // 「未关联」= 查更新时被跳过的那批：N 网上找不到它对应哪个模组，填个编号就能查
   { key: 'unlinked', label: 'installed.filterUnlinked' },
+  // 「手动标记」= 用户手填或改过 N 网编号的；装完自动补全的不算
+  { key: 'markedLink', label: 'installed.filterManualLink' },
   { key: 'unlisted', label: 'installed.filterUnregistered' },
 ];
 type ModSortKey = 'name' | 'version' | 'author' | 'order' | 'size';
@@ -1290,6 +1290,8 @@ function matchModFilter(mod: InstalledMod): boolean {
       return hasProblem(mod.folder);
     case 'unlinked':
       return isUnlinked(mod.folder);
+    case 'markedLink':
+      return isMarkedLink(mod.folder);
     case 'unlisted':
       return mod.orderIndex === null;
     default:
@@ -1305,6 +1307,7 @@ const filterCounts = computed<Record<ModFilterKey, number>>(() => {
     update: 0,
     problem: 0,
     unlinked: 0,
+    markedLink: 0,
     unlisted: 0,
   };
   for (const mod of ownedMods.value) {
@@ -1314,6 +1317,7 @@ const filterCounts = computed<Record<ModFilterKey, number>>(() => {
     if (updateOf(mod.folder)?.kind === 'update') counts.update += 1;
     if (hasProblem(mod.folder)) counts.problem += 1;
     if (isUnlinked(mod.folder)) counts.unlinked += 1;
+    if (isMarkedLink(mod.folder)) counts.markedLink += 1;
     if (mod.orderIndex === null) counts.unlisted += 1;
   }
   return counts;
@@ -1618,15 +1622,6 @@ function updateNoteOf(folder: string): string {
   if (row.noteCode === 'noLocalVersion') return t('installed.updateNote.noLocalVersion', { v: row.latest ?? '—' });
   return t('installed.detail.unknownState');
 }
-/** 检查完多久了，界面上给个相对时间，避免用户以为是刚才的结果 */
-const updateAgo = computed(() => {
-  const at = updateCheckedAt.value;
-  if (!at) return '';
-  const minutes = Math.floor((Date.now() - at) / 60000);
-  if (minutes < 1) return t('installed.checkedJustNow');
-  if (minutes < 60) return t('installed.checkedMinAgo', { n: minutes });
-  return t('installed.checkedHourAgo', { n: Math.floor(minutes / 60) });
-});
 /**
  * 查一遍更新。silent 为真时不动提示条 —— 启动后那次静默检查只点亮角标，不要弹窗打扰。
  *
@@ -1890,7 +1885,10 @@ function fmtDateTime(at: number): string {
 const trashTime = fmtDateTime;
 // 进设置页才读回收站：卸载 / 覆盖安装会让内容变，但用户不在这一页时没必要盯着
 watch(view, (value) => {
-  if (value === 'settings') void loadTrash();
+  if (value === 'settings') {
+    void loadTrash();
+    if (setTab.value === 'storage') void loadCacheCleanStats();
+  }
   // 勾选只在已安装页有意义，离开就清掉，避免下次进来还留着上次的选择
   if (value !== 'installed') clearPick();
 });
@@ -1901,20 +1899,6 @@ const pageTitle = computed(() => {
   if (view.value === 'translate') return t('nav.translate');
   return t('nav.order');
 });
-/**
- * 依赖页列出全部模组，按加载顺序自上而下排 —— 这样「依赖是不是排在它前面」一眼能看出来。
- * 未登记进顺序文件的排在最后，它们的先后无法判断。
- */
-const depMods = computed(() =>
-  [...mods.value].sort((a, b) => {
-    if (a.orderIndex === null && b.orderIndex === null) return a.folder.localeCompare(b.folder, 'zh-CN');
-    if (a.orderIndex === null) return 1;
-    if (b.orderIndex === null) return -1;
-    return a.orderIndex - b.orderIndex;
-  }),
-);
-/* 依赖体检相关的前端代码（depProblems / depState / depFixLabel / fixProblem）
- * 随依赖页一起删掉了：那套东西只在依赖页里用，页面没了它们就是死代码。 */
 /**
  * 「去 N 网搜」的统一提示。
  *
@@ -1956,8 +1940,11 @@ const rulesPack = ref<RulesStatus>({
 });
 const rulesPackBusy = ref(false);
 const rulesCheckBusy = ref(false);
-/** 规则包导入 / 移除 / 检查更新任意一个在跑：相关按钮统一禁用，避免互相踩 */
-const rulesPackAnyBusy = computed(() => rulesPackBusy.value || rulesCheckBusy.value);
+/** 自动检查在飞：不占手动按钮的 loading，用户仍可点「检查更新」排一次真正的强制检查 */
+const rulesCheckAutoRunning = ref(false);
+let rulesCheckQueuedManual = false;
+/** 规则包导入 / 移除 / 检查更新任意一个在跑：导入和移除要禁用，避免互相踩 */
+const rulesPackAnyBusy = computed(() => rulesPackBusy.value || rulesCheckBusy.value || rulesCheckAutoRunning.value);
 /** 规则包是否真的在用：决定诊断页那一组显示检查结果还是显示导入入口 */
 const rulesReady = computed(() => Boolean(rules.value?.rulesLoaded));
 /** 规则检查的问题条数：冲突 + 过时 + 缺必装 + 必装没排前面 */
@@ -2060,7 +2047,12 @@ function flagsOf(folder: string): ModFlag[] {
     });
   }
   if (isUnlinked(folder)) {
-    flags.push({ label: t('installed.flagShortUnlinked'), tone: 'muted', title: t('installed.unlinkedColTip') });
+    const miss = linkNoResultOf(folder);
+    if (miss) {
+      flags.push({ label: t('installed.flagShortNoResult'), tone: 'warn', title: linkNoResultTip(folder) });
+    } else {
+      flags.push({ label: t('installed.flagShortUnlinked'), tone: 'muted', title: t('installed.unlinkedColTip') });
+    }
   }
   return flags;
 }
@@ -2112,8 +2104,19 @@ async function importRulesPack(file?: string): Promise<void> {
 }
 /** 从上游拉取最新规则包；auto=true 时受主进程的自动开关 + 24h / 游戏更新节流控制 */
 async function checkRulesUpdate(auto = false): Promise<void> {
-  if (rulesPackAnyBusy.value) return;
-  rulesCheckBusy.value = true;
+  if (rulesPackBusy.value) return;
+  if (auto) {
+    if (rulesCheckBusy.value || rulesCheckAutoRunning.value) return;
+    rulesCheckAutoRunning.value = true;
+  } else {
+    // 自动检查跑着时用户手动点：记下来，等自动这趟结束立刻按手动（不受节流）再查一次
+    if (rulesCheckAutoRunning.value) {
+      rulesCheckQueuedManual = true;
+      return;
+    }
+    if (rulesCheckBusy.value) return;
+    rulesCheckBusy.value = true;
+  }
   try {
     const result = await window.api.rulesCheckUpdate({ auto });
     if (result?.status?.ok) rulesPack.value = result.status;
@@ -2138,7 +2141,12 @@ async function checkRulesUpdate(auto = false): Promise<void> {
   } catch (err) {
     if (!auto) notify(`检查规则包更新失败：${(err as Error).message}`, 'err');
   } finally {
-    rulesCheckBusy.value = false;
+    if (auto) rulesCheckAutoRunning.value = false;
+    else rulesCheckBusy.value = false;
+    if (rulesCheckQueuedManual) {
+      rulesCheckQueuedManual = false;
+      void checkRulesUpdate(false);
+    }
   }
 }
 async function clearRulesPack(): Promise<void> {
@@ -2162,27 +2170,6 @@ async function clearRulesPack(): Promise<void> {
   } finally {
     rulesPackBusy.value = false;
   }
-}
-/** 规则纠错摘要：只带当前规则检查出来的问题，不把完整模组列表发出去 */
-function ruleFeedbackSummary(): string {
-  const r = rules.value;
-  if (!r || !r.rulesLoaded) return '';
-  const lines: string[] = [];
-  if (r.obsolete?.length) lines.push(`过时：${r.obsolete.join(', ')}`);
-  if (r.conflicts?.length) lines.push(`冲突：${r.conflicts.map((p) => `${p.a} <-> ${p.b}`).join('; ')}`);
-  if (r.missingRequired?.length) {
-    lines.push(`缺前置：${r.missingRequired.map((m) => `${m.required} <- ${m.usedBy.join('/')}`).join('; ')}`);
-  }
-  if (r.mandatoryNotFirst?.length) lines.push(`必装未排前：${r.mandatoryNotFirst.join(', ')}`);
-  if (lines.length === 0) lines.push('当前规则检查没有报错。');
-  return lines.join('\n');
-}
-async function submitRuleCorrection(): Promise<void> {
-  const result = await window.api.rulesOpenFeedback({
-    summary: ruleFeedbackSummary(),
-    lang: zhUi.value ? 'zh' : 'en',
-  });
-  if (!result.ok) notify(result.message ?? '打开纠错页面失败', 'err');
 }
 /** 「查看上游来源」：把上游规则表页面交给浏览器，方便核对来源与许可证 */
 async function openSourcePage(kind: 'rules' | 'modDb'): Promise<void> {
@@ -3316,7 +3303,6 @@ const modTags = ref<Record<string, string[]>>({});
 const tagGroups = ref<string[]>([]);
 const tagCounts = ref<Record<string, number>>({});
 const tagFilter = ref<'all' | 'none' | string>('all');
-const detailTagDraft = ref('');
 const tagBusy = ref(false);
 /* 批量条上的两个下拉：贴分类 / 移出分类 */
 const bulkTagPick = ref<string | null>(null);
@@ -3391,33 +3377,6 @@ function tagOptionsOf(folders: string[]): { label: string; value: string }[] {
 const pickedTagOptions = computed(() => tagOptionsOf(pickedValid.value));
 function tagsOf(folder: string): string[] {
   return modTags.value[folder] ?? [];
-}
-async function saveTags(folder: string, tags: string[]): Promise<void> {
-  const result = await window.api.setModTags(folder, tags);
-  if (!result.ok) {
-    notify(result.message ?? '保存分类失败', 'err');
-    return;
-  }
-  // 用主进程清洗后的结果覆盖本地，避免两边对「重复/超长」的判断不一致
-  const next = { ...modTags.value };
-  if (result.tags && result.tags.length > 0) next[folder] = result.tags;
-  else delete next[folder];
-  modTags.value = next;
-}
-async function addTagTo(folder: string, raw: string): Promise<boolean> {
-  const tag = raw.trim();
-  if (!tag) return false;
-  const current = tagsOf(folder);
-  if (current.some((t) => t.toLowerCase() === tag.toLowerCase())) {
-    notify('这个分类已经贴过了');
-    return false;
-  }
-  if (current.length >= 12) {
-    notify('一个模组最多 12 个分类', 'err');
-    return false;
-  }
-  await saveTags(folder, [...current, tag]);
-  return true;
 }
 /* ---------------- 编辑模组弹窗 ----------------
  * 以前改点东西得：选中行 → 滚右侧详情 → 找到对应区块 → 点「修改」，
@@ -3610,16 +3569,7 @@ async function saveEdit(): Promise<void> {
     editBusy.value = false;
   }
 }
-/* 详情面板底部只剩「更新到 X」一个按钮（编辑信息与低频动作都在行尾「⋯」里），
- * 相关下拉已删，见模板里的注释。 */
-/** 详情面板输入框：加完就清空，方便连着贴几个；重复时不清理，用户可以改掉再提交 */
-async function addTagAndClear(folder: string): Promise<void> {
-  if (await addTagTo(folder, detailTagDraft.value)) detailTagDraft.value = '';
-}
-async function removeTag(folder: string, tag: string): Promise<void> {
-  await saveTags(folder, tagsOf(folder).filter((t) => t !== tag));
-}
-/** 给一批模组贴分类：批量条与右键共用 */
+/* 给一批模组贴分类：批量条与右键共用 */
 async function applyTagTo(names: string[], raw: string): Promise<void> {
   const tag = (raw ?? '').trim();
   if (!tag || names.length === 0 || tagBusy.value) return;
@@ -4832,6 +4782,13 @@ function enqueueName(name: string | null | undefined): void {
   if (!namesOn.value) return;
   const text = (name ?? '').trim();
   if (!text || !shouldTranslateName(text)) return;
+  // 内置词表 / 官方中文名库 / 已有译文：当场落译名或直接跳过，不排队、不拉起模型
+  const given = glossaryName(text);
+  if (given) {
+    stageNameZh(text, given);
+    return;
+  }
+  if (zhNameOf(text)) return;
   if (nameZh.value[text] !== undefined || nameQueued.has(text) || nameFailed.has(text)) return;
   nameQueued.add(text);
   nameQueue.push(text);
@@ -4840,17 +4797,9 @@ function enqueueModNames(): void {
   // 英文界面用不到中文名，一条请求都不该发
   if (!zhUi.value || !namesOn.value) return;
   for (const mod of mods.value) enqueueName(mod.name);
-  // 加载顺序页用的是 mod_load_order.txt 里的行名，依赖页用的是 .mod 里的 mod_name，
-  // 发现页是 N 网上的条目名 —— 三套名字和扫盘拿到的 name 不一定相同，
-  // 所以都要单独排队，否则那几个页面会一直显示英文。
+  // 加载顺序页用的是 mod_load_order.txt 里的行名，发现页是 N 网上的条目名 ——
+  // 两套名字和扫盘拿到的 name 不一定相同，所以都要单独排队，否则那两个页面会一直显示英文。
   for (const entry of orderMods.value) enqueueName(entry.name);
-  for (const mod of depMods.value) {
-    enqueueName(mod.name);
-    // 依赖 chip 上写的是依赖方的标识符（MultiBind、modding_tools 这类），也要翻
-    for (const dep of mod.requires) enqueueName(dep);
-    for (const dep of mod.loadAfter) enqueueName(dep);
-    for (const dep of mod.loadBefore) enqueueName(dep);
-  }
   for (const mod of browseList.value) enqueueName(mod.name);
   void pumpModNames();
 }
@@ -4868,6 +4817,7 @@ async function pumpModNames(): Promise<void> {
         break;
       }
       const text = nameQueue.shift() as string;
+      let needThrottle = true;
       try {
         // 内置词表优先：接口对 Healthbars、dmf 这类会原样返回，对 Curio、Auto Mark 会翻错，
         // 这里直接给定译文，也不花额度。
@@ -4875,6 +4825,7 @@ async function pumpModNames(): Promise<void> {
         if (given) {
           stageNameZh(text, given);
           okCount++;
+          needThrottle = false; // 本地查表不占接口配额，也不用为了限速空等 30ms
         } else {
           // 发出去的是拆词后的文本：kill_tracker → kill tracker，否则接口原样返回、白花一次额度
           const query = toQueryName(text);
@@ -4900,7 +4851,7 @@ async function pumpModNames(): Promise<void> {
         failMessage = (err as Error).message;
       }
       // 限速在主进程那条队里（400ms 一条 + 411 退避），这里只让出事件循环，别把界面卡住
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      if (needThrottle) await new Promise((resolve) => setTimeout(resolve, 30));
     }
   } finally {
     // 这一趟攒下的译名一次写进去，再收尾
@@ -4939,34 +4890,56 @@ watch(
 );
 const sumQueue: string[] = [];
 const sumQueued = new Set<string>();
-const sumFailed = new Set<string>();
+/** 失败集合要响应式：否则翻失败后卡片一直停在「翻译中…」，不会回退到原文 */
+const sumFailed = reactive(new Set<string>());
 let sumPumping = false;
+/** 翻译是否可用：总开关开着且模型 / 密钥已就绪 */
+const translateReady = computed(() => translation.value.enabled && translation.value.configured);
 /** 是不是一整段英文（含中文的说明已经不用翻了） */
 function looksEnglish(text: string): boolean {
   return /[A-Za-z]{3,}/.test(text) && !/[\u3400-\u9fff]/.test(text);
+}
+/**
+ * 有些 N 网简介缓存里把中文译文拼在英文原文后面（「English... 中文...」），
+ * 卡片只显示两行，前面一长段英文会把中文挤掉，看起来像没翻译。这种只留中文段。
+ */
+function preferChineseTail(text: string): string {
+  const firstCjk = text.search(/[\u3400-\u9fff]/);
+  if (firstCjk < 80) return text;
+  const tail = text.slice(firstCjk);
+  return tail.length >= 20 ? tail : text;
 }
 function sumZhOf(summary: string | null | undefined): string {
   const text = (summary ?? '').trim();
   if (!text) return '';
   // 英文界面看 N 网原文就够了：这里是英文站，翻译只对中文界面有意义
   if (!zhUi.value) return text;
-  const on = translation.value.enabled && translation.value.configured;
-  if (!on) return text; // 总开关关掉，一律回英文
+  if (!translateReady.value) return text; // 总开关关掉，一律回英文
   const zh = sumZh.value[text];
   if (zh) return zh;
-  if (!looksEnglish(text)) return text;
+  if (!looksEnglish(text)) return preferChineseTail(text);
   if (sumFailed.has(text)) return text;
   return t('installed.translating');
 }
 function enqueueSummaries(): void {
   if (!zhUi.value) return; // 英文界面不排队，省额度
-  if (!translation.value.enabled || !translation.value.configured) return;
-  for (const mod of browseList.value) {
-    const text = (mod.summary ?? '').trim();
-    if (!text || !looksEnglish(text)) continue;
-    if (sumZh.value[text] !== undefined || sumQueued.has(text) || sumFailed.has(text)) continue;
+  if (!translateReady.value) return;
+  const enqueue = (raw: string | null | undefined): void => {
+    const text = (raw ?? '').trim();
+    if (!text || !looksEnglish(text)) return;
+    if (sumZh.value[text] !== undefined || sumQueued.has(text) || sumFailed.has(text)) return;
     sumQueued.add(text);
     sumQueue.push(text);
+  };
+  for (const mod of browseList.value) enqueue(mod.summary);
+  // 诊断页互斥卡片的简介也走同一套缓存与队列：以前这里直接显示 N 网英文原文，
+  // 中文界面下只有名字翻了、简介还是英文。只翻冲突涉及的模组，不扩大额度消耗。
+  const byFolder = new Map(mods.value.map((mod) => [mod.folder.toLowerCase(), mod]));
+  for (const pair of rules.value?.conflicts ?? []) {
+    for (const folder of [pair.a, pair.b]) {
+      const mod = byFolder.get(folder.toLowerCase());
+      if (mod?.description) enqueue(mod.description.replace(/\s+/g, ' '));
+    }
   }
   void pumpSummaries();
 }
@@ -5022,6 +4995,41 @@ function setViewMode(mode: ViewMode): void {
  */
 const covers = ref<Record<string, string>>({});
 let coversLoading = false;
+
+/** 社区规则里的互斥冲突：把两侧模组补成「图标 + 中英文名 + 目录/作者 + 简介」的卡片数据 */
+interface ConflictModCard {
+  folder: string;
+  title: string;
+  meta: string;
+  desc: string;
+  cover: string;
+}
+const conflictCards = computed(() => {
+  const pairs = rules.value?.conflicts ?? [];
+  if (pairs.length === 0) return [];
+  const byFolder = new Map(mods.value.map((mod) => [mod.folder.toLowerCase(), mod]));
+  const cardOf = (folder: string): ConflictModCard => {
+    const mod = byFolder.get(folder.toLowerCase());
+    const title = mod ? displayNameOf(mod) : zhNameOf(folder) || folder;
+    const parts = [`mods/${mod?.folder ?? folder}`];
+    const author = (mod?.author ?? '').trim();
+    if (author && author !== '—') parts.push(author);
+    const rawDesc = (mod?.description ?? '').replace(/\s+/g, ' ').trim();
+    return {
+      folder,
+      title,
+      meta: parts.join(' · '),
+      desc: rawDesc ? sumZhOf(rawDesc) : '',
+      cover: mod ? covers.value[mod.folder] ?? '' : covers.value[folder] ?? '',
+    };
+  };
+  return pairs.map((pair, index) => ({
+    key: `${pair.a}\u0000${pair.b}\u0000${index}`,
+    text: pair.text,
+    a: cardOf(pair.a),
+    b: cardOf(pair.b),
+  }));
+});
 async function loadCovers(): Promise<void> {
   if (coversLoading) return;
   // 换了游戏目录之后，旧目录的封面键要清掉，否则同名文件夹会挂着上一份封面
@@ -5122,10 +5130,32 @@ async function applyNetToMod(mod: InstalledMod): Promise<void> {
  * 覆盖安装、清空模组都不会丢）。优先级：手动关联 > 安装来源记录 > info.json。
  */
 const modLinks = ref<Record<string, { modId: number; url: string; at: number; auto?: boolean }>>({});
+/** 手动填写或改过 N 网编号的目录：只认非自动补全的记录，info.json 自带的也不算 */
+function isMarkedLink(folder: string): boolean {
+  const linked = modLinks.value[folder];
+  return Boolean(linked && !linked.auto);
+}
+/**
+ * 自动补全搜过、但 N 网没有匹配结果的目录（小写目录名 → 记录）。
+ * 和「还没搜过」的未关联区分开：列表和详情都明确标「N网无结果」，重启后也还在。
+ */
+const linkNoResults = ref<Map<string, LinkMiss>>(new Map());
+function linkNoResultOf(folder: string): LinkMiss | null {
+  return linkNoResults.value.get(folder.toLowerCase()) ?? null;
+}
+function linkNoResultTip(folder: string): string {
+  const kw = linkNoResultOf(folder)?.keyword?.trim();
+  return kw ? t('installed.noResultColTip', { kw }) : t('installed.noResultColTipGeneric');
+}
 async function loadModLinks(): Promise<void> {
   try {
     const result = await window.api.readModLinks();
-    if (result.ok) modLinks.value = result.links ?? {};
+    if (result.ok) {
+      modLinks.value = result.links ?? {};
+      const next = new Map<string, LinkMiss>();
+      for (const item of result.noResults ?? []) next.set(item.folder.toLowerCase(), item);
+      linkNoResults.value = next;
+    }
   } catch {
     // 读不出来当作都没关联，不影响扫盘
   }
@@ -5343,6 +5373,15 @@ async function loadPendingPicks(): Promise<void> {
   }
 }
 function autoLinkToast(summary: AutoLinkSummary, scope: string): void {
+  const misses = summary.noResult ?? [];
+  // 主进程已把结果落盘；这里先同步一份到界面，列表/详情不必等下一轮刷新就能看到新标记
+  if (summary.ok) {
+    const next = new Map(linkNoResults.value);
+    for (const item of summary.linked) next.delete(item.folder.toLowerCase());
+    for (const item of summary.ambiguous) next.delete(item.folder.toLowerCase());
+    for (const item of misses) next.set(item.folder.toLowerCase(), item);
+    linkNoResults.value = next;
+  }
   if (!summary.ok) {
     // 没填 API Key 这类原因只在用户主动点按钮时说，装完自动跑的那种不打扰
     if (scope === 'manual') notify(summary.message || '自动关联没能开始', 'err');
@@ -5353,9 +5392,14 @@ function autoLinkToast(summary: AutoLinkSummary, scope: string): void {
     const names = summary.linked.slice(0, 3).map((l) => l.folder).join(sep);
     const more = summary.linked.length > 3 ? t('installed.etcShort') : '';
     notify(`已自动关联 ${summary.linked.length} 个模组的 N 网页面：${names}${more}`);
-  } else if (scope === 'manual' && summary.ambiguous.length === 0) {
-    // 有「多条结果」时下面那条提示已经把数量和人名说全了，这里再弹一遍就重复了
+  } else if (scope === 'manual' && summary.ambiguous.length === 0 && misses.length === 0) {
+    // 有「多条结果」或无结果时下面那条提示已经把数量和人名说全了，这里再弹一遍就重复了
     notify(summary.message || '没有可自动关联的模组');
+  }
+  if (misses.length > 0 && scope === 'manual') {
+    const names = misses.slice(0, 3).map((m) => m.folder).join(sep);
+    const more = misses.length > 3 ? t('installed.etcN', { n: misses.length }) : '';
+    notify(t('installed.noResultToast', { n: misses.length, names, more }), 'warn', 7000);
   }
   if (summary.ambiguous.length > 0) {
     // 点名具体目录：只说「N 个模组」等于没说，用户还得逐行翻（issue #2 第 1 条）
@@ -5669,108 +5713,33 @@ const OVERRIDE_LABELS: Record<OverrideField, string> = {
   author: 'modals.fAuthor',
   description: 'modals.fDesc',
 };
-/** 单行输入框的三个字段，简介走 textarea 单独写 */
-const OVERRIDE_TEXT_FIELDS: OverrideField[] = ['name', 'version', 'author'];
-const overrideFor = ref<string | null>(null);
-const overrideForm = ref<Record<OverrideField, string>>({ name: '', version: '', author: '', description: '' });
-const overrideOrigin = ref<Record<OverrideField, string>>({ name: '', version: '', author: '', description: '' });
-const overrideDirty = ref<Record<OverrideField, boolean>>({ name: false, version: false, author: false, description: false });
-const overrideBusy = ref(false);
-const overrideError = ref('');
-const overrideConfirmClear = ref(false);
+/** 手填字段是否生效：旧弹窗已删，这里只服务新编辑弹窗与详情面板 */
 function isOverridden(mod: InstalledMod | null, field: OverrideField): boolean {
   return Boolean(mod?.overridden?.includes(field));
 }
-/** 标记某个输入框被用户动过：只有动过的字段才会提交，没动过的不会被记成手填 */
-function markOverrideDirty(field: OverrideField): void {
-  overrideDirty.value = { ...overrideDirty.value, [field]: true };
-}
-function openOverrideEdit(mod: InstalledMod): void {
-  const current: Record<OverrideField, string> = {
-    name: mod.name ?? '',
-    version: mod.version ?? '',
-    author: mod.author ?? '',
-    description: mod.description ?? '',
-  };
-  overrideFor.value = mod.folder;
-  overrideForm.value = { ...current };
-  overrideOrigin.value = { ...current };
-  overrideDirty.value = { name: false, version: false, author: false, description: false };
-  overrideError.value = '';
-  overrideConfirmClear.value = false;
-}
-function closeOverrideEdit(): void {
-  overrideFor.value = null;
-  overrideError.value = '';
-  overrideConfirmClear.value = false;
-}
-async function saveOverride(): Promise<void> {
-  const folder = overrideFor.value;
-  if (!folder) return;
-  const patch: Partial<Record<OverrideField, string | null>> = {};
-  for (const field of Object.keys(overrideForm.value) as OverrideField[]) {
-    if (!overrideDirty.value[field]) continue;
-    const value = overrideForm.value[field].trim();
-    // 空字符串 = 撤掉这个字段的手填，回到作者写的原值
-    patch[field] = value === '' ? null : value;
-  }
-  if (Object.keys(patch).length === 0) {
-    closeOverrideEdit();
-    notify('没有改动');
-    return;
-  }
-  overrideBusy.value = true;
-  overrideError.value = '';
-  try {
-    const result = await window.api.setModOverride(folder, patch);
-    if (!result.ok) {
-      overrideError.value = result.message ?? t('installed.errSave');
-      return;
-    }
-    notify(result.cleared ? '已恢复成作者写的信息' : '已保存手填信息');
-    closeOverrideEdit();
-    await refresh();
-  } finally {
-    overrideBusy.value = false;
-  }
-}
-/** 一键把四个字段都清掉（整条覆盖删除），要二次确认 */
-async function clearAllOverride(): Promise<void> {
-  const folder = overrideFor.value;
-  if (!folder) return;
-  overrideBusy.value = true;
-  try {
-    const result = await window.api.setModOverride(folder, {
-      name: null,
-      version: null,
-      author: null,
-      description: null,
-    });
-    if (!result.ok) {
-      overrideError.value = result.message ?? t('installed.errClear');
-      return;
-    }
-    notify('已恢复成作者写的信息');
-    closeOverrideEdit();
-    await refresh();
-  } finally {
-    overrideBusy.value = false;
-  }
-}
-// 扫盘结果变了就补翻新出现的名字（第一次进已安装页也走这里），顺便补封面
+// 扫盘结果变了就补翻新出现的名字，第一次进已安装页也走这里，顺便补封面
 watch(mods, () => {
   void enqueueModNames();
+  enqueueSummaries();
   void loadCovers();
   void loadModLinks();
 });
-// 加载顺序、依赖、发现这三页的数据各自加载，落地后也要补翻一遍
-watch([orderMods, depMods, browseList], () => {
+// 加载顺序、发现这两页的数据各自加载，落地后也要补翻一遍
+watch([orderMods, browseList], () => {
   void enqueueModNames();
+  enqueueSummaries();
+});
+// 规则包（含互斥清单）换了以后，诊断页冲突卡片的简介也要补译
+watch(rules, () => {
   enqueueSummaries();
 });
 // 翻译开关 / 密钥 / 名称开关任何一个打开，都把没翻过的名字补上
 watch(namesOn, (on) => {
   if (on) void enqueueModNames();
+});
+// 翻译恢复可用时（刚填好密钥、刚下完离线模型、重新打开总开关），把没翻过的简介补上
+watch(translateReady, (on) => {
+  if (on) enqueueSummaries();
 });
 // 换模组：作废上一条，然后立刻自动译这一段
 watch(
@@ -5796,6 +5765,7 @@ watch(translation, (state) => {
 });
 // 切语言等于换了「要不要翻译」：切回中文补译一次，切到英文把译文收起来，别让中文简介留在英文界面上
 watch(zhUi, (zh) => {
+  if (zh) enqueueSummaries();
   const mod = selectedMod.value;
   if (!mod) return;
   if (zh) {
@@ -5967,7 +5937,7 @@ const SET_TABS: { key: SetTabKey; name: string; icon: IconName; kw: string }[] =
   { key: 'mods', name: 'settings.tabs.mods', icon: 'puzzle', kw: '模组 游戏 目录 路径 mods 自动 安装 启用 更新 检查 配额 关联 n网 补全 链接 覆盖 回收站 搜索' },
   { key: 'account', name: 'settings.tabs.account', icon: 'globe', kw: 'nexus 账号 key 密钥 配额 中文名 数据库 翻译 缓存 有道 离线 会员 引擎 资料库 导入 移除 每小时 每天' },
   { key: 'keys', name: 'settings.tabs.keys', icon: 'keyboard', kw: '快捷键 键盘 ctrl shift 空格 删除 f5 esc home end 翻页 搜索 多选 上下 全选 设置' },
-  { key: 'storage', name: 'settings.tabs.storage', icon: 'trash', kw: '回收站 磁盘 空间 占用 容量 旧版本 清理 大小 剩余 删除 恢复' },
+  { key: 'storage', name: 'settings.tabs.storage', icon: 'trash', kw: '回收站 磁盘 空间 占用 容量 旧版本 清理 大小 剩余 删除 恢复 缓存 日志 清除 cache' },
   { key: 'about', name: 'settings.tabs.about', icon: 'file', kw: '关于 版本 更新 electron chromium node 系统 数据目录 日志 环境 许可 声明 商标 第三方 版权' },
 ];
 /** 界面语言三选一；label 存语言键，显示时再翻 */
@@ -6331,6 +6301,190 @@ function diskPct(value: number, total: number): string {
   if (total <= 0) return '0%';
   return `${Math.min(100, (value / total) * 100).toFixed(2)}%`;
 }
+/* ---------- 设置页：分类缓存清理 ----------
+ * 每种缓存都可以单独勾选；只删可重建的缓存与日志，不动模组、顺序、设置、密钥、
+ * 关联、手改信息、规则包、模组中文名库与回收站。真正删文件只发生在主进程白名单里。
+ */
+const CACHE_CLEAN_ORDER: CacheCleanupKind[] = ['translation', 'covers', 'nexusMeta', 'updates', 'autoLink', 'logs'];
+const cacheCleanStats = ref<CacheStatsResponse | null>(null);
+const cacheCleanLoading = ref(false);
+const cacheCleanBusy = ref(false);
+const cacheCleanError = ref(false);
+const cacheCleanConfirm = ref(false);
+const cachePicked = ref<CacheCleanupKind[]>([]);
+let cacheCleanSeq = 0;
+function cacheItemName(id: CacheCleanupKind): string {
+  switch (id) {
+    case 'translation': return t('settings.rows.cacheTranslationName');
+    case 'covers': return t('settings.rows.cacheCoversName');
+    case 'nexusMeta': return t('settings.rows.cacheNexusMetaName');
+    case 'updates': return t('settings.rows.cacheUpdatesName');
+    case 'autoLink': return t('settings.rows.cacheAutoLinkName');
+    default: return t('settings.rows.cacheLogsName');
+  }
+}
+function cacheItemDesc(id: CacheCleanupKind): string {
+  switch (id) {
+    case 'translation': return t('settings.rows.cacheTranslationDesc');
+    case 'covers': return t('settings.rows.cacheCoversDesc');
+    case 'nexusMeta': return t('settings.rows.cacheNexusMetaDesc');
+    case 'updates': return t('settings.rows.cacheUpdatesDesc');
+    case 'autoLink': return t('settings.rows.cacheAutoLinkDesc');
+    default: return t('settings.rows.cacheLogsDesc');
+  }
+}
+const cacheCleanItems = computed(() => {
+  const stats = cacheCleanStats.value;
+  return CACHE_CLEAN_ORDER.map((id) => {
+    const item = stats?.items.find((entry) => entry.id === id);
+    return {
+      id,
+      bytes: item?.bytes ?? 0,
+      files: item?.files ?? 0,
+      name: cacheItemName(id),
+      desc: cacheItemDesc(id),
+    };
+  });
+});
+const cacheAvailableItems = computed(() => cacheCleanItems.value.filter((item) => item.files > 0));
+const cachePickedItems = computed(() => cacheCleanItems.value.filter((item) => cachePicked.value.includes(item.id)));
+const cachePickedCount = computed(() => cachePickedItems.value.length);
+const cachePickedBytes = computed(() => cachePickedItems.value.reduce((sum, item) => sum + item.bytes, 0));
+const cachePickedNames = computed(() =>
+  cachePickedItems.value.map((item) => item.name).join(locale.value === 'zh' ? '、' : ', '),
+);
+const cacheAllPicked = computed(
+  () => cacheAvailableItems.value.length > 0 && cacheAvailableItems.value.every((item) => cachePicked.value.includes(item.id)),
+);
+const cacheSomePicked = computed(() => cachePickedCount.value > 0 && !cacheAllPicked.value);
+async function loadCacheCleanStats(): Promise<void> {
+  const seq = ++cacheCleanSeq;
+  cacheCleanLoading.value = true;
+  cacheCleanError.value = false;
+  try {
+    const result = await window.api.cacheStats();
+    if (seq !== cacheCleanSeq) return;
+    if (!result.ok) {
+      cacheCleanStats.value = null;
+      cacheCleanError.value = true;
+      cachePicked.value = [];
+      return;
+    }
+    cacheCleanStats.value = result;
+    const available = new Set(result.items.filter((item) => item.files > 0).map((item) => item.id));
+    cachePicked.value = CACHE_CLEAN_ORDER.filter((id) => cachePicked.value.includes(id) && available.has(id));
+    if (cachePicked.value.length === 0) cacheCleanConfirm.value = false;
+  } catch {
+    if (seq !== cacheCleanSeq) return;
+    cacheCleanStats.value = null;
+    cacheCleanError.value = true;
+    cachePicked.value = [];
+  } finally {
+    if (seq === cacheCleanSeq) cacheCleanLoading.value = false;
+  }
+}
+function refreshCacheCleanStats(): void {
+  if (cacheCleanBusy.value) return;
+  cacheCleanConfirm.value = false;
+  void loadCacheCleanStats();
+}
+function toggleCacheItem(id: CacheCleanupKind, checked: boolean): void {
+  if (cacheCleanBusy.value) return;
+  const target = cacheCleanItems.value.find((item) => item.id === id);
+  if (!target || target.files <= 0) return;
+  const next = new Set(cachePicked.value);
+  if (checked) next.add(id);
+  else next.delete(id);
+  cachePicked.value = CACHE_CLEAN_ORDER.filter((key) => next.has(key));
+  cacheCleanConfirm.value = false;
+}
+function toggleAllCacheItems(checked: boolean): void {
+  if (cacheCleanBusy.value) return;
+  cachePicked.value = checked ? cacheAvailableItems.value.map((item) => item.id) : [];
+  cacheCleanConfirm.value = false;
+}
+/** 清掉渲染层自己留的译文 / 本地译文缓存，免得主进程删了文件列表还在用旧译名 */
+function clearRendererTranslationCaches(): void {
+  if (nameCacheTimer) {
+    clearTimeout(nameCacheTimer);
+    nameCacheTimer = undefined;
+  }
+  if (nameFlushTimer) {
+    clearTimeout(nameFlushTimer);
+    nameFlushTimer = undefined;
+  }
+  namePending = {};
+  nameQueue.length = 0;
+  nameQueued.clear();
+  nameFailed.clear();
+  nameZh.value = {};
+  if (sumCacheTimer) {
+    clearTimeout(sumCacheTimer);
+    sumCacheTimer = undefined;
+  }
+  sumQueue.length = 0;
+  sumQueued.clear();
+  sumFailed.clear();
+  sumZh.value = {};
+  try {
+    localStorage.removeItem('forge:nameZh');
+    localStorage.removeItem('forge:sumZh');
+  } catch {
+    // 存不进去只是下次重新翻，不影响其它功能
+  }
+  descCache.clear();
+  descZhFor.value = null;
+  descZh.value = null;
+  descError.value = '';
+  descStatus.value = 'idle';
+}
+async function cleanPickedCaches(): Promise<void> {
+  if (cacheCleanBusy.value) return;
+  const kinds = [...cachePicked.value];
+  if (kinds.length === 0) return;
+  cacheCleanBusy.value = true;
+  try {
+    const result: CacheCleanResult = await window.api.cleanCaches(kinds);
+    if (result.cleared.length === 0 && result.failed.length === 0) {
+      notify(result.message ?? t('settings.rows.cacheFail'), 'err');
+      return;
+    }
+    if (result.failed.length > 0) {
+      notify(
+        t('settings.rows.cachePartial', { ok: result.cleared.length, failed: result.failed.length }),
+        'err',
+        7000,
+      );
+    } else {
+      notify(t('settings.rows.cacheDone', { n: result.cleared.length, size: fmtBytes(result.freedBytes) }));
+    }
+    const cleared = new Set(result.cleared.map((item) => item.id));
+    cacheCleanConfirm.value = false;
+    cachePicked.value = cachePicked.value.filter((id) => !cleared.has(id));
+    if (cleared.has('translation')) {
+      clearRendererTranslationCaches();
+      void refreshCacheStats();
+    }
+    if (cleared.has('updates')) {
+      updateRows.value = [];
+      updateCheckedAt.value = null;
+      updateNote.value = null;
+      void refreshLocalUnlinked();
+    }
+    if (cleared.has('autoLink')) {
+      linkNoResults.value = new Map();
+      ambiguousList.value = [];
+      pickFor.value = null;
+      void loadModLinks();
+    }
+    if (cleared.has('logs')) logLines.value = [];
+  } catch {
+    notify(t('settings.rows.cacheFail'), 'err');
+  } finally {
+    cacheCleanBusy.value = false;
+    await loadCacheCleanStats();
+  }
+}
 /**
  * 设置页「游戏目录」行下方的状态：通 / 没设 / 设错，用颜色一句话说清，
  * 免得用户以为目录设好了其实选的是上一级。
@@ -6360,6 +6514,7 @@ watch(setTab, (tab) => {
   if (tab === 'storage') {
     void loadDiskInfo();
     void loadTrash();
+    void loadCacheCleanStats();
   }
   if (tab === 'about' && !appInfo.value) void loadAppInfo();
 });
@@ -6693,6 +6848,8 @@ interface InstalledRow {
   updateChipText: string;
   newVer: string;
   unlinked: boolean;
+  /** 未关联且自动搜过：N 网没有匹配结果（未关联里的子状态，用来和「还没搜过」区分） */
+  noResult: boolean;
   unlinkedTip: string;
   unlinkedTag: string;
   authorText: string;
@@ -6715,6 +6872,8 @@ const installedRows = computed<InstalledRow[]>(() => {
     const update = updateOf(key);
     const isUpdate = update?.kind === 'update';
     const versionHand = isOverridden(mod, 'version');
+    const unlinked = isUnlinked(key);
+    const miss = unlinked ? linkNoResultOf(key) : null;
     rows[i] = {
       mod,
       key,
@@ -6736,9 +6895,10 @@ const installedRows = computed<InstalledRow[]>(() => {
       updateTip: isUpdate ? t('installed.latestIs', { v: update?.latest ?? newVer }) : '',
       updateChipText: isUpdate ? updateChip(mod) : '',
       newVer,
-      unlinked: isUnlinked(key),
-      unlinkedTip: t('installed.unlinkedColTip'),
-      unlinkedTag: t('installed.unlinkedTag'),
+      unlinked,
+      noResult: miss !== null,
+      unlinkedTip: miss ? linkNoResultTip(key) : t('installed.unlinkedColTip'),
+      unlinkedTag: miss ? t('installed.noResultTag') : t('installed.unlinkedTag'),
       authorText: mod.author ?? '—',
       authorTitle: mod.author ?? '',
       orderText: String(mod.orderIndex ?? t('installed.unlistedShort')),
@@ -7809,7 +7969,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                     <AppButton
                       variant="primary"
                       :loading="rulesCheckBusy"
-                      :disabled="rulesPackAnyBusy && !rulesCheckBusy"
+                      :disabled="rulesPackBusy"
                       @click="checkRulesUpdate(false)"
                     >
                       {{ rulesCheckBusy ? t('diag.rulesChecking') : t('diag.rulesImportBtn') }}
@@ -7821,18 +7981,43 @@ function onGlobalKey(event: KeyboardEvent): void {
                 </div>
               </div>
               <template v-if="rulesReady">
-              <div v-for="pair in rules.conflicts" :key="'cf' + pair.a + pair.b" class="issue dep-issue">
-                <span class="dot err"></span>
-                <div class="grow" style="min-width: 0">
-                  <div>{{ pair.text }}</div>
-                  <div class="dep-fix">
-                    <AppButton :disabled="rulesBusy" @click="disableRuleMod(pair.a)">
-                      {{ t('diag.disableMod', { name: zhNameOf(pair.a) || pair.a }) }}
-                    </AppButton>
-                    <AppButton :disabled="rulesBusy" @click="disableRuleMod(pair.b)">
-                      {{ t('diag.disableMod', { name: zhNameOf(pair.b) || pair.b }) }}
-                    </AppButton>
-                  </div>
+              <div v-for="pair in conflictCards" :key="pair.key" class="rule-conflict">
+                <div class="rule-conflict-title">
+                  <span class="dot err"></span>
+                  <span>{{ pair.text }}</span>
+                </div>
+                <div class="conflict-grid">
+                  <template v-for="(item, idx) in [pair.a, pair.b]" :key="item.folder + (idx === 0 ? ':a' : ':b')">
+                    <div class="conflict-card">
+                      <button
+                        v-if="item.cover"
+                        type="button"
+                        class="rule-icon-btn"
+                        :title="t('installed.coverZoomTip')"
+                        :aria-label="t('installed.coverZoomAria', { name: item.title })"
+                        @click="openLightbox(item.cover, item.title, $event.currentTarget)"
+                      >
+                        <span class="conflict-icon" aria-hidden="true">
+                          <img :src="item.cover" alt="" loading="lazy" decoding="async" />
+                        </span>
+                        <span class="zoom-badge" aria-hidden="true"><Icon name="search" :size="11" /></span>
+                      </button>
+                      <span v-else class="conflict-icon conflict-icon-empty" aria-hidden="true"><Icon name="puzzle" :size="22" /></span>
+                      <div class="conflict-body">
+                        <div class="conflict-name" :title="item.title">{{ item.title }}</div>
+                        <div class="conflict-meta" :title="item.meta">{{ item.meta }}</div>
+                        <p v-if="item.desc" class="conflict-desc" :title="item.desc">{{ item.desc }}</p>
+                      </div>
+                      <AppButton
+                        size="sm"
+                        :disabled="rulesBusy"
+                        :title="t('diag.disableMod', { name: item.title })"
+                        :aria-label="t('diag.disableMod', { name: item.title })"
+                        @click="disableRuleMod(item.folder)"
+                      >{{ t('diag.disable') }}</AppButton>
+                    </div>
+                    <div v-if="idx === 0" class="conflict-vs" aria-hidden="true">×</div>
+                  </template>
                 </div>
               </div>
               <div v-if="(rules.obsolete || []).length > 0" class="issue dep-issue">
@@ -7885,10 +8070,6 @@ function onGlobalKey(event: KeyboardEvent): void {
               </div>
               <div v-if="ruleIssueCount === 0" class="issue">
                 {{ t('diag.allClear') }}
-              </div>
-              <div class="diag-rules-foot">
-                <span>{{ t('diag.rulesFeedbackHint') }}</span>
-                <button class="link-btn" @click="submitRuleCorrection">{{ t('diag.rulesFeedbackBtn') }}</button>
               </div>
               </template>
             </div>
@@ -8328,7 +8509,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                     <AppButton
                       variant="primary"
                       :loading="rulesCheckBusy"
-                      :disabled="rulesPackAnyBusy && !rulesCheckBusy"
+                      :disabled="rulesPackBusy"
                       @click="checkRulesUpdate(false)"
                     >
                       {{ rulesCheckBusy
@@ -8540,6 +8721,106 @@ function onGlobalKey(event: KeyboardEvent): void {
                     </div>
                   </div>
                 </div>
+              </div>
+              <div class="set-group" v-show="setHit('缓存 清理 清除 cache 日志 缓存清理')">{{ t('settings.group.cache') }}</div>
+              <div class="set-block" v-show="setHit('缓存 清理 清除 cache 日志 缓存清理')">
+                <div class="set-row">
+                  <span class="set-ic"><Icon name="refresh" :size="16" /></span>
+                  <div class="set-main">
+                    <div class="set-name">{{ t('settings.rows.cacheTitle') }}</div>
+                    <div class="set-hint">{{ t('settings.rows.cacheHint') }}</div>
+                  </div>
+                  <div class="set-ctl">
+                    <AppButton :disabled="cacheCleanBusy || cacheCleanLoading" @click="refreshCacheCleanStats">
+                      {{ t('settings.rows.cacheReload') }}
+                    </AppButton>
+                  </div>
+                </div>
+                <div class="cache-safety" role="note">
+                  <Icon name="alert" :size="14" />
+                  <div class="cache-safety-main">
+                    <div class="cache-safety-title">{{ t('settings.rows.cacheSafetyTitle') }}</div>
+                    <div class="cache-safety-text">{{ t('settings.rows.cacheSafety') }}</div>
+                  </div>
+                </div>
+                <div v-if="!cacheCleanStats && cacheCleanLoading" class="cache-loading">{{ t('settings.rows.cacheCounting') }}</div>
+                <div v-else-if="!cacheCleanStats" class="cache-loading cache-loading-err">{{ t('settings.rows.cacheLoadFail') }}</div>
+                <template v-else>
+                  <div class="cache-toolbar">
+                    <div
+                      class="cache-check-all"
+                      @click="!cacheCleanBusy && cacheAvailableItems.length > 0 && toggleAllCacheItems(!cacheAllPicked)"
+                    >
+                      <n-checkbox
+                        size="small"
+                        :checked="cacheAllPicked"
+                        :indeterminate="cacheSomePicked"
+                        :disabled="cacheCleanBusy || cacheAvailableItems.length === 0"
+                        @click.stop
+                        @update:checked="toggleAllCacheItems"
+                      />
+                      <span>{{ t('settings.rows.cacheSelectAll') }}</span>
+                    </div>
+                    <span class="cache-toolbar-total">{{ t('settings.rows.cacheTotal', { size: fmtBytes(cacheCleanStats.totalBytes) }) }}</span>
+                  </div>
+                  <div class="cache-list">
+                    <div
+                      v-for="item in cacheCleanItems"
+                      :key="item.id"
+                      class="cache-row"
+                      :class="{ dimmed: item.files <= 0 }"
+                      @click="item.files > 0 && !cacheCleanBusy && toggleCacheItem(item.id, !cachePicked.includes(item.id))"
+                    >
+                      <n-checkbox
+                        size="small"
+                        :checked="cachePicked.includes(item.id)"
+                        :disabled="cacheCleanBusy || item.files <= 0"
+                        @click.stop
+                        @update:checked="(checked: boolean) => toggleCacheItem(item.id, checked)"
+                      />
+                      <span class="cache-row-main">
+                        <span class="cache-row-head">
+                          <span class="cache-row-name">{{ item.name }}</span>
+                          <span class="cache-row-size">
+                            {{ item.files > 0 ? `${t('settings.rows.cacheFiles', { n: item.files })} · ${fmtBytes(item.bytes)}` : t('settings.rows.cacheEmpty') }}
+                          </span>
+                        </span>
+                        <span class="cache-row-desc">{{ item.desc }}</span>
+                      </span>
+                    </div>
+                  </div>
+                  <div class="cache-foot">
+                    <span class="cache-foot-sum">
+                      {{ cachePickedCount > 0
+                        ? t('settings.rows.cachePicked', { n: cachePickedCount, size: fmtBytes(cachePickedBytes) })
+                        : t('settings.rows.cacheNone') }}
+                    </span>
+                    <AppButton
+                      v-if="!cacheCleanConfirm"
+                      variant="danger"
+                      :disabled="cacheCleanBusy || cachePickedCount === 0"
+                      @click="cacheCleanConfirm = true"
+                    >{{ t('settings.rows.cacheCleanSelected', { n: cachePickedCount }) }}</AppButton>
+                  </div>
+                  <div v-if="cacheCleanConfirm" class="cache-confirm" role="alert">
+                    <div class="cache-confirm-main">
+                      <div class="cache-confirm-title">{{ t('settings.rows.cacheConfirmTitle') }}</div>
+                      <div class="cache-confirm-text">
+                        {{ t('settings.rows.cacheConfirmText', {
+                          n: cachePickedCount,
+                          size: fmtBytes(cachePickedBytes),
+                          names: cachePickedNames,
+                        }) }}
+                      </div>
+                    </div>
+                    <AppButton :disabled="cacheCleanBusy" @click="cacheCleanConfirm = false">
+                      {{ t('common.cancel') }}
+                    </AppButton>
+                    <AppButton variant="danger" :disabled="cacheCleanBusy" @click="cleanPickedCaches">
+                      {{ cacheCleanBusy ? t('settings.rows.cacheCleaning') : t('settings.rows.cacheConfirm') }}
+                    </AppButton>
+                  </div>
+                </template>
               </div>
               <div class="set-group" v-show="setHit('回收站 旧版本 清理 删除 恢复')">{{ t('settings.group.trash') }}</div>
               <div class="set-block" v-show="setHit('回收站 旧版本 清理 删除 恢复')">
@@ -8917,7 +9198,9 @@ function onGlobalKey(event: KeyboardEvent): void {
                 :title="
                   f.key === 'problem'
                     ? t('installed.filterProblemTip', { n: filterCounts.problem })
-                    : t('installed.filterTip', { label: t(f.label), n: filterCounts[f.key] })
+                    : f.key === 'markedLink'
+                      ? t('installed.filterManualLinkTip', { n: filterCounts.markedLink })
+                      : t('installed.filterTip', { label: t(f.label), n: filterCounts[f.key] })
                 "
                 @click="modFilter = f.key"
               >
@@ -9067,7 +9350,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                         </div>
                       </div>
                     </div>
-                    <!-- 状态标记：缺前置 / 顺序不对 / 已过时 / 有更新 / 未关联，短文字 + 颜色分档，具体原因在 tooltip 里 -->
+                    <!-- 状态标记：缺前置 / 顺序不对 / 已过时 / 有更新 / 未关联 / N网无结果，短文字 + 颜色分档，具体原因在 tooltip 里 -->
                     <div class="col-flags">
                       <span v-for="flag in row.flags" :key="flag.label" class="flag" :class="`tone-${flag.tone}`" :title="flag.title">{{
                         flag.label
@@ -9086,7 +9369,9 @@ function onGlobalKey(event: KeyboardEvent): void {
                         {{ row.updateLatest || row.newVer }}
                       </AppBadge>
                       <span v-else-if="row.updateLatest" class="dim">{{ row.updateLatest }}</span>
-                      <!-- 「未关联」是查更新时被跳过的：不标出来的话它和「还没查过」一样显示「—」，用户没法定位 -->
+                      <!-- 「未关联」是查更新时被跳过的：不标出来的话它和「还没查过」一样显示「—」，用户没法定位；
+                          自动搜过但 N 网无结果的，再单独标「N网无结果」，不要和「还没搜过」混在一起 -->
+                      <AppBadge tone="warn" class="noresult-chip" v-else-if="row.unlinked && row.noResult" :title="row.unlinkedTip">{{ row.unlinkedTag }}</AppBadge>
                       <AppBadge class="unlink-chip" v-else-if="row.unlinked" :title="row.unlinkedTip">{{ row.unlinkedTag }}</AppBadge>
                       <span v-else class="dim">—</span>
                     </div>
@@ -9193,7 +9478,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                     </div>
                     <div class="mfoot">
                       <span class="mauthor dim">{{ row.authorText }}</span>
-                      <span v-if="row.unlinked" class="mini-tag" :title="row.unlinkedTip">{{ row.unlinkedTag }}</span>
+                      <span v-if="row.unlinked" class="mini-tag" :class="{ 'noresult-tag': row.noResult }" :title="row.unlinkedTip">{{ row.unlinkedTag }}</span>
                       <AppSwitch
                         :value="row.mod.enabled"
                         :loading="rowBusy"
@@ -9267,6 +9552,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                     <div v-else class="hint">
                       {{ t('installed.detail.noDesc') }}
                       <template v-if="effectiveModId(selectedMod)">{{ t('installed.detail.descLinked', { id: effectiveModId(selectedMod) }) }}</template>
+                      <template v-else-if="linkNoResultOf(selectedMod.folder)">{{ t('installed.detail.descNoResult') }}</template>
                       <template v-else>{{ t('installed.detail.descPaste') }}</template>
                     </div>
                     <div v-if="descStatus === 'error'" class="trans-state err">{{ descError }}</div>
@@ -9330,6 +9616,10 @@ function onGlobalKey(event: KeyboardEvent): void {
                             class="dim"
                             :title="modLinks[selectedMod.folder]?.auto ? t('installed.detail.autoLinkTip') : ''"
                           >{{ modLinks[selectedMod.folder] ? (modLinks[selectedMod.folder].auto ? t('installed.detail.auto') : t('installed.detail.manual')) : 'info.json' }}</span>
+                        </template>
+                        <template v-else-if="linkNoResultOf(selectedMod.folder)">
+                          <AppBadge tone="warn" class="noresult-chip" :title="linkNoResultTip(selectedMod.folder)">{{ t('installed.noResultTag') }}</AppBadge>
+                          <span class="dim">{{ t('installed.detail.noResultShort') }}</span>
                         </template>
                         <span v-else class="dim">{{ t('installed.detail.notLinked') }}</span>
                       </span>
@@ -10190,70 +10480,7 @@ function onGlobalKey(event: KeyboardEvent): void {
             </template>
           </template>
         </AppDialog>
-        <!-- 手填模组信息：作者没写版本号/作者/简介时，让用户补，补的值直接参与更新检查 -->
-        <div v-if="overrideFor" class="modal-mask" @click.self="closeOverrideEdit">
-          <div class="modal">
-            <div class="modal-head">
-              <div>
-                <div class="modal-title">{{ t('modals.overrideTitle') }}</div>
-                <div class="modal-sub mono">mods/{{ overrideFor }}</div>
-              </div>
-              <div class="spacer"></div>
-              <AppButton @click="closeOverrideEdit">{{ t('modals.close') }}</AppButton>
-            </div>
-            <div class="modal-body">
-              <div class="setting-hint">
-                {{ t('modals.overrideDesc') }}
-              </div>
-              <label v-for="field in OVERRIDE_TEXT_FIELDS" :key="field" class="ov-row">
-                <span>{{ t(OVERRIDE_LABELS[field]) }}</span>
-                <n-input
-                  v-model:value="overrideForm[field]"
-                  size="small"
-                  :class="{ 'ov-hand': isOverridden(selectedMod, field) }"
-                  :placeholder="overrideOrigin[field] ? t('modals.originPh', { v: overrideOrigin[field] }) : t('modals.fillPh')"
-                  @input="markOverrideDirty(field)"
-                />
-              </label>
-              <label class="ov-row ov-col">
-                <span>{{ t('modals.fDesc') }}</span>
-                <n-input
-                  v-model:value="overrideForm.description"
-                  type="textarea"
-                  size="small"
-                  :autosize="{ minRows: 4 }"
-                  :class="{ 'ov-hand': isOverridden(selectedMod, 'description') }"
-                  :placeholder="t('modals.descFillPh')"
-                  @input="markOverrideDirty('description')"
-                />
-              </label>
-              <div v-if="overrideError" class="notice warn link-notice">{{ overrideError }}</div>
-            </div>
-            <div class="modal-foot">
-              <template v-if="overrideConfirmClear">
-                <span class="log-warn">{{ t('modals.clearAllWarn') }}</span>
-                <div class="spacer"></div>
-                <AppButton size="md" :disabled="overrideBusy" @click="overrideConfirmClear = false">{{ t('modals.cancel') }}</AppButton>
-                <AppButton size="md" variant="danger" :disabled="overrideBusy" @click="clearAllOverride">{{ t('modals.confirmClear') }}</AppButton>
-              </template>
-              <template v-else>
-                <AppButton size="md" :disabled="overrideBusy" @click="closeOverrideEdit">{{ t('modals.cancel') }}</AppButton>
-                <div class="spacer"></div>
-                <AppButton size="md" variant="danger"
-                  v-if="selectedMod?.overridden?.length"
-                  :disabled="overrideBusy"
-                  @click="overrideConfirmClear = true"
-                >
-                  {{ t('modals.clearAll') }}
-                </AppButton>
-                <AppButton size="md" variant="primary" :disabled="overrideBusy" @click="saveOverride">
-                  {{ overrideBusy ? t('modals.saving') : t('modals.save') }}
-                </AppButton>
-              </template>
-            </div>
-          </div>
-        </div>
-        <!-- 自动排序预览：动文件之前先让用户看到谁要挪到哪。风险确认弹窗不给点外部关闭 -->
+                <!-- 自动排序预览：动文件之前先让用户看到谁要挪到哪。风险确认弹窗不给点外部关闭 -->
         <AppDialog
           v-if="sortPlan"
           :open="true"

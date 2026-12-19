@@ -68,11 +68,11 @@ export function parseLoadOrder(text: string, knownFolders?: string[]): OrderEntr
       const rest = afterPrefix.trim();
       const spaced = /^\s/.test(afterPrefix);
       // 判据按可靠程度排：
-      // 1) 名字在 mods 目录里真实存在 → 一定是被禁用的模组（无论有没有空格）；
+      // 1) 名字在 mods 目录里真实存在 → 一定是被禁用的模组（无论有没有空格、有几个词）；
       // 2) `--` 后紧跟空格且对不上任何目录 → 人手写的注释；
       // 3) 剩下的按形状看（整句、带标点、超过三个词的一律是注释）。
       const matched = known !== null && rest !== '' && known.has(rest.toLowerCase());
-      const isComment = rest === '' || !looksLikeFolderName(rest) || (spaced && !matched);
+      const isComment = rest === '' || (!matched && (spaced || !looksLikeFolderName(rest)));
       if (isComment) {
         entries.push({ line: i + 1, raw, kind: 'comment', name: '', enabled: false });
       } else {
@@ -142,9 +142,16 @@ export function setEnabled(text: string, name: string, enabled: boolean): TextEd
   const idx = findEntry(entries, name);
   if (idx < 0) return { text, changed: false, reason: `${name} 不在加载顺序中` };
 
-  const target = entries[idx];
-  if (target.enabled === enabled) return { text, changed: false };
-  entries[idx] = { ...target, enabled };
+  // 同名重复行一起改：只改第一行的话，后面那条仍保持旧状态，游戏仍会按旧状态加载
+  const key = entries[idx].name.toLowerCase();
+  let changed = false;
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (entry.kind !== 'mod' || entry.name.toLowerCase() !== key || entry.enabled === enabled) continue;
+    entries[i] = { ...entry, enabled };
+    changed = true;
+  }
+  if (!changed) return { text, changed: false };
   return { text: serializeLoadOrder(entries, detectEol(text)), changed: true };
 }
 
@@ -248,16 +255,22 @@ export function setEnabledMany(text: string, names: string[], enabled: boolean):
   const changedNames: string[] = [];
   const missing: string[] = [];
 
+  const wantedKeys = [...new Set(names.map((n) => n.trim().toLowerCase()).filter((n) => n !== ''))];
   for (const name of new Set(names)) {
-    const idx = findEntry(entries, name);
-    if (idx < 0) {
-      missing.push(name);
-      continue;
+    if (findEntry(entries, name) < 0) missing.push(name);
+  }
+
+  for (const key of wantedKeys) {
+    const hits = entries.filter((e) => e.kind === 'mod' && e.name.toLowerCase() === key);
+    if (hits.length === 0) continue;
+    let changedName = false;
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (entry.kind !== 'mod' || entry.name.toLowerCase() !== key || entry.enabled === enabled) continue;
+      entries[i] = { ...entry, enabled };
+      changedName = true;
     }
-    if (entries[idx].enabled === enabled) continue;
-    entries[idx] = { ...entries[idx], enabled };
-    // 用文件里的写法回报，而不是用户传进来的大小写
-    changedNames.push(entries[idx].name);
+    if (changedName) changedNames.push(hits[0].name);
   }
 
   if (changedNames.length === 0) {
@@ -613,18 +626,18 @@ export async function writeFileAtomic(file: string, content: string, options: { 
   }
 
   const tmp = join(dir, `.${Date.now()}-${Math.random().toString(16).slice(2)}.tmp`);
-  const handle = await open(tmp, 'w');
   try {
-    await handle.writeFile(content, 'utf8');
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-
-  try {
+    const handle = await open(tmp, 'w');
+    try {
+      await handle.writeFile(content, 'utf8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     await rename(tmp, file);
   } catch (err) {
-    await rm(tmp, { force: true });
+    // 写盘或换名任何一步失败都不能留下 .tmp 垃圾文件
+    await rm(tmp, { force: true }).catch(() => {});
     throw err;
   }
 

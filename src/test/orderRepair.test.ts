@@ -187,6 +187,38 @@ test('appendUnlistedRows 不追加 dmf / base，普通模组追加到末尾', ()
   assert.deepEqual(r.added, ['Healthbars'], 'added 里也不该出现框架目录');
 });
 
+test('带多个单词的目录名禁用后仍认作模组，不会变成未登记', () => {
+  const text = ['Reconnect', '--Gilded In Her Grace', '-- 这是我自己写的说明'].join('\n');
+  const entries = parseLoadOrder(text, ['Reconnect', 'Gilded In Her Grace']);
+  assert.equal(entries[1].kind, 'mod');
+  assert.equal(entries[1].name, 'Gilded In Her Grace');
+  assert.equal(entries[1].enabled, false);
+  assert.equal(entries[2].kind, 'comment');
+});
+
+test('多单词目录已有禁用行时，appendUnlistedRows 不会重复追加', () => {
+  const text = ['Reconnect', '--Gilded In Her Grace', ''].join('\n');
+  const folders = ['Reconnect', 'Gilded In Her Grace'];
+  setKnownFolders(folders);
+  const result = appendUnlistedRows(text, folders);
+  setKnownFolders(null);
+  assert.equal(result.changed, false);
+  assert.deepEqual(result.added, []);
+});
+
+test('同名重复行会一起启用/禁用，不留下旧状态', () => {
+  const text = ['--Gilded In Her Grace', 'Reconnect', '--Gilded In Her Grace', '--Gilded In Her Grace', ''].join('\n');
+  const folders = ['Reconnect', 'Gilded In Her Grace'];
+  setKnownFolders(folders);
+  const on = setEnabled(text, 'Gilded In Her Grace', true);
+  assert.equal(on.changed, true);
+  assert.equal(on.text, ['Gilded In Her Grace', 'Reconnect', 'Gilded In Her Grace', 'Gilded In Her Grace', ''].join('\n'));
+  const off = setEnabled(on.text, 'Gilded In Her Grace', false);
+  assert.equal(off.changed, true);
+  assert.equal(off.text, text);
+  setKnownFolders(null);
+});
+
 test('顺序文件里已经有 dmf 时，removeReservedRows 能整行去掉', () => {
   const text = ['-- 头部', 'dmf', 'Reconnect', 'BASE', 'Clock'].join('\n');
   const r = removeReservedRows(text);

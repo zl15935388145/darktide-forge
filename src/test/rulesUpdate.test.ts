@@ -9,6 +9,7 @@ import {
   isNewerRulesVersion,
   isRulesUpdateDue,
   parseRulesUpdateState,
+  readTextWithLimit,
   usableRulesCount,
   type RulesUpdateState,
 } from '../core/rulesUpdate.ts';
@@ -162,4 +163,24 @@ test('拉取上游：不合法响应全部返回错误，不抛异常', async ()
     if (result.ok) continue;
     assert.match(result.message, pattern, name);
   }
+});
+
+test('响应体积上限：流式读写按真实字节数截断，没 Content-Length 也拦得住', async () => {
+  const stream = (chunks: string[]) =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+          controller.close();
+        },
+      }),
+    );
+  assert.deepEqual(await readTextWithLimit(stream(['ab', 'cd']), 4), { ok: true, text: 'abcd' });
+  assert.deepEqual(await readTextWithLimit(stream(['abc', 'de']), 4), { ok: false });
+  // 中文一个字 3 字节：按字符数算 2≤4 会放行，按字节数算 6>4 必须拒绝
+  assert.deepEqual(await readTextWithLimit(stream(['你好']), 4), { ok: false });
+  // 没有 body 流的 mock（只有 text）时走兜底，同样按 UTF-8 字节数判断
+  const mock = (body: string) => ({ body: null, text: async () => body }) as unknown as Response;
+  assert.deepEqual(await readTextWithLimit(mock('abcd'), 4), { ok: true, text: 'abcd' });
+  assert.deepEqual(await readTextWithLimit(mock('你好'), 4), { ok: false });
 });

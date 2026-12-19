@@ -124,6 +124,36 @@ export function isRulesUpdateDue(
   return now - state.lastCheckedAt >= interval;
 }
 
+export async function readTextWithLimit(res: Response, maxBytes: number): Promise<{ ok: true; text: string } | { ok: false }> {
+  const body = res.body;
+  // 流式按字节计数：没有 Content-Length（chunked）时也不会先把超大响应整块读进内存
+  if (body && typeof body.getReader === 'function') {
+    const reader = body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return { ok: false };
+      }
+      chunks.push(value);
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return { ok: true, text: new TextDecoder().decode(merged) };
+  }
+  const text = await res.text();
+  return Buffer.byteLength(text, 'utf8') > maxBytes ? { ok: false } : { ok: true, text };
+}
+
 export interface FetchUpstreamRulesOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -181,13 +211,14 @@ export async function fetchUpstreamRules(options: FetchUpstreamRulesOptions = {}
 
     let text: string;
     try {
-      text = await res.text();
+      const read = await readTextWithLimit(res, RULES_MAX_BYTES);
+      if (!read.ok) return { ok: false, message: '上游返回的文件太大，不像是规则表' };
+      text = read.text;
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return { ok: false, message: '网络超时，稍后再试' };
       const detail = err instanceof Error ? err.message : String(err);
       return { ok: false, message: `读取上游响应失败：${detail}` };
     }
-    if (text.length > RULES_MAX_BYTES) return { ok: false, message: '上游返回的文件太大，不像是规则表' };
 
     let raw: unknown;
     try {

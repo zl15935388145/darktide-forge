@@ -357,9 +357,7 @@ const EN: Record<string, string> = {
   '已关闭自动检查规则包，需要时点「检查更新」':
     'Automatic rules pack checks are off — use "Check for updates" when needed',
   '已在浏览器打开上游规则表页面（GPL-3.0）': 'Opened the upstream rules table page in your browser (GPL-3.0)',
-  '打开纠错页面失败': 'Could not open the rule feedback page',
-  '打不开纠错页面：{0}': 'Could not open the rule feedback page: {0}',
-  '已启用 {0} 个模组（顺序文件已备份），{1} 个不在加载顺序里没动':
+    '已启用 {0} 个模组（顺序文件已备份），{1} 个不在加载顺序里没动':
     'Enabled {0} mods (load order file backed up); {1} are not in the load order and were left alone',
   '已禁用 {0} 个模组（顺序文件已备份），{1} 个不在加载顺序里没动':
     'Disabled {0} mods (load order file backed up); {1} are not in the load order and were left alone',
@@ -406,26 +404,6 @@ const EN: Record<string, string> = {
   '{0} 依赖 {1}，但它没有启用或未安装': '{0} depends on {1}, which is disabled or not installed',
   '{0} 排在 {1} 之前，依赖必须先加载': '{0} comes before {1}; dependencies must load first',
 };
-
-/** 把 {n} 点位编译成捕获组，其余字符按字面量转义 */
-function compile(zh: string): { re: RegExp; weight: number } {
-  let pattern = '';
-  let weight = 0;
-  let i = 0;
-  while (i < zh.length) {
-    const slot = /^\{(\d)\}/.exec(zh.slice(i));
-    if (slot) {
-      pattern += '(.*?)';
-      i += slot[0].length;
-      continue;
-    }
-    pattern += zh[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    weight++;
-    i++;
-  }
-  return { re: new RegExp(`^${pattern}$`), weight 
-};
-}
 
 /** 整句匹配器：词表在 textMatch.ts 里按字面量长度排好自己的顺序 */
 const match = makeMatcher(EN);

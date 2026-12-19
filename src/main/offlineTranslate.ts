@@ -65,10 +65,19 @@ export function onOfflineStatusChange(fn: ((status: OfflineStatus) => void) | nu
 /**
  * 扫模型目录。用「onnx 总大小」判断是否可用，
  * 因为下载中断会留下几百 KB 到几 MB 的残缺权重，那种不能算就绪。
+ *
+ * 结果缓存 1.5 秒：进度事件、诊断、状态查询会连续调用 status()，每次都同步递归 stat
+ * 上百 MB 的模型目录纯属浪费；下载结束和移除模型时强制重新扫。
  */
-function scanModel(): { ready: boolean; bytes: number } {
+let scanCache: { ready: boolean; bytes: number; at: number } | null = null;
+const SCAN_CACHE_MS = 1500;
+function scanModel(force = false): { ready: boolean; bytes: number } {
+  if (!force && scanCache && Date.now() - scanCache.at < SCAN_CACHE_MS) return scanCache;
   const root = join(modelDir(), OFFLINE_MODEL_ID);
-  if (!existsSync(root)) return { ready: false, bytes: 0 };
+  if (!existsSync(root)) {
+    scanCache = { ready: false, bytes: 0, at: Date.now() };
+    return scanCache;
+  }
 
   let total = 0;
   let onnxBytes = 0;
@@ -97,7 +106,8 @@ function scanModel(): { ready: boolean; bytes: number } {
     }
   };
   walk(root, 0);
-  return { ready: onnxBytes >= OFFLINE_READY_MIN_BYTES, bytes: total };
+  scanCache = { ready: onnxBytes >= OFFLINE_READY_MIN_BYTES, bytes: total, at: Date.now() };
+  return scanCache;
 }
 
 export function status(): OfflineStatus {
@@ -141,19 +151,25 @@ export function ensureLoaded(): Promise<void> {
     for (const host of OFFLINE_REMOTE_HOSTS) {
       env.remoteHost = host;
       try {
+        let lastEmitAt = 0;
         const created = await pipeline('translation', OFFLINE_MODEL_ID, {
           dtype: 'q8',
           progress_callback: (p: { status?: string; progress?: number; file?: string }) => {
             if (p?.status === 'progress' && typeof p.progress === 'number') {
               progress = Math.max(0, Math.min(100, Math.round(p.progress)));
               message = `正在下载 ${p.file ?? ''} ${progress}%`.trim();
-              emit();
+              // 下载时分片回调很密：每 100ms 推一次进度就够画进度条了
+              const now = Date.now();
+              if (now - lastEmitAt >= 100) {
+                lastEmitAt = now;
+                emit();
+              }
             }
           },
         });
         pipe = created as unknown as typeof pipe;
         lastError = null;
-        const after = scanModel();
+        const after = scanModel(true);
         bytes = after.bytes;
         state = 'ready';
         progress = 100;
@@ -198,6 +214,7 @@ export async function translateOffline(text: string): Promise<string> {
 /** 给「移除模型」用：先把内存里的实例丢掉，再删目录 */
 export function dispose(): void {
   pipe = null;
+  scanCache = null;
   state = 'missing';
   progress = -1;
   bytes = 0;

@@ -183,6 +183,31 @@ export class Logger {
     await rm(join(this.dir, `darktide-forge-${dayKey(new Date())}.log`), { force: true }).catch(() => {});
   }
 
+  /** 清空全部历史日志并丢掉尚未落盘的缓冲；返回实际删掉的文件数与字节数 */
+  async clearAll(): Promise<{ files: number; bytes: number }> {
+    if (this.#timer) {
+      clearTimeout(this.#timer);
+      this.#timer = null;
+    }
+    this.#buffer = [];
+    this.#memory = [];
+    this.#capped = false;
+    await this.#ready;
+    const files = await this.files();
+    let removed = 0;
+    let bytes = 0;
+    for (const file of files) {
+      try {
+        await rm(join(this.dir, file.name), { force: true });
+        removed++;
+        bytes += file.bytes;
+      } catch {
+        // 个别文件被外部程序占用时跳过，其余日志照常清，统计按实际删掉的算
+      }
+    }
+    return { files: removed, bytes };
+  }
+
   #write(level: LogLevel, message: string, meta?: unknown): void {
     const at = new Date();
     const text = redact(String(message).replace(/\s*\r?\n\s*/g, ' ').trim());

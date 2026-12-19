@@ -47,7 +47,6 @@ import {
   parseRulesUpdateState,
   type RulesUpdateState,
 } from '../core/rulesUpdate.ts';
-import { buildRuleFeedbackUrl } from '../core/ruleFeedback.ts';
 import { isSafeFolderName, probeGame, readModInfo, scanMods } from '../core/scanMods.ts';
 import { looksLikeGameDir } from '../core/gameDirectory.ts';
 import { checkDependencies, dependencyMapOf } from '../core/deps.ts';
@@ -106,6 +105,8 @@ import {
 } from '../core/tagGroups.ts';
 import { camelFallbackKeywords, toSearchQuery } from '../core/searchQuery.ts';
 import { decideAutoLink, searchNameFor } from '../core/autoLink.ts';
+import { cacheFileNames, normalizeCacheCleanupKinds, CACHE_CLEANUP_KINDS, type CacheCleanupKind } from '../core/cacheCleanup.ts';
+import { mergeLinkMiss, parseLinkMisses, type LinkMiss } from '../core/autoLinkMisses.ts';
 import { sanitizeUpdateCache, type UpdateCache } from '../core/updateCache.ts';
 import { modIdFromHomepage, modPageUrl, parseModIdInput } from '../core/nexusLink.ts';
 import { applyOverride, isEmptyOverride, normalizeOverride, OVERRIDE_FIELDS, type ModOverride } from '../core/overrides.ts';
@@ -319,6 +320,8 @@ const rulesUpdateStateFile = (): string => join(app.getPath('userData'), 'rules-
 let rulesStoreCache: RulesStore | null | undefined;
 let rulesUpdateStateCache: RulesUpdateState | null = null;
 let rulesUpdateInFlight: Promise<RulesCheckUpdateResult> | null = null;
+/** 当前在飞的是不是自动检查；手动点「检查更新」不能被自动检查的节流结果吞掉 */
+let rulesUpdateInFlightAuto = false;
 /**
  * 走 Electron 的 Chromium 网络栈，不用 Node 自带的 undici fetch：
  * Node 只信它内置的根证书，本机代理（如 SteamTools / 公司代理）换过证书时会报
@@ -545,9 +548,15 @@ async function runRulesUpdate(auto: boolean): Promise<RulesCheckUpdateResult> {
 }
 
 function checkRulesUpdate(auto: boolean): Promise<RulesCheckUpdateResult> {
-  if (rulesUpdateInFlight) return rulesUpdateInFlight;
+  if (rulesUpdateInFlight) {
+    // 同一个来源直接共用；自动检查跑着时用户手动点检查，等它结束后再按 force 真查一次
+    if (auto || !rulesUpdateInFlightAuto) return rulesUpdateInFlight;
+    return rulesUpdateInFlight.catch(() => undefined).then(() => checkRulesUpdate(false));
+  }
+  rulesUpdateInFlightAuto = auto;
   rulesUpdateInFlight = runRulesUpdate(auto).finally(() => {
     rulesUpdateInFlight = null;
+    rulesUpdateInFlightAuto = false;
   });
   return rulesUpdateInFlight;
 }
@@ -877,15 +886,13 @@ function scheduleTranslateCacheSave(): void {
 }
 
 const translateStore: TranslateCache = {
-  get: (key) => {
-    void loadTranslateCache();
-    return translateCache?.get(key) ?? null;
-  },
-  set: (key, value) => {
-    void loadTranslateCache().then((cache) => {
-      cache.set(key, value);
-      scheduleTranslateCacheSave();
-    });
+  // get/set 必须等缓存真正读完再操作：以前 get 里 fire-and-forget 地开始读盘，
+  // 冷启动第一次查询拿到空，于是已经存过的简介译文也会被当成没翻过，白拉一次离线模型
+  get: async (key) => (await loadTranslateCache()).get(key) ?? null,
+  set: async (key, value) => {
+    const cache = await loadTranslateCache();
+    cache.set(key, value);
+    scheduleTranslateCacheSave();
   },
 };
 
@@ -939,30 +946,43 @@ const OFFLINE_CACHE_VERSION = 1;
 /** 离线单段上限：模型是句子级翻译，一次塞 4500 字符只会截断，900 字符约 250 个英文词 */
 const OFFLINE_CHUNK_CHARS = 900;
 
+/** 同一段文本正在翻译时共用同一个任务，避免切换到详情/刷新列表时重复跑一遍模型 */
+const offlinePending = new Map<string, Promise<{ ok: boolean; translation?: string; message?: string; errorCode?: string }>>();
+
 async function runOfflineTranslate(
   text: string,
 ): Promise<{ ok: boolean; translation?: string; message?: string; errorCode?: string }> {
   const key = `${OFFLINE_CACHE_PREFIX}v${OFFLINE_CACHE_VERSION}\u0000` + cacheKey(text, 'zh-CHS');
   const hit = await translateStore.get(key);
   if (hit) return { ok: true, translation: hit, errorCode: 'offline' };
+  const pending = offlinePending.get(key);
+  if (pending) return pending;
 
-  const chunks = splitForTranslate(text, OFFLINE_CHUNK_CHARS);
-  const parts: string[] = [];
-  for (const chunk of chunks) {
-    try {
-      const translated = await queueTranslate(() => translateOffline(chunk), 0);
-      parts.push(translated);
-    } catch (err) {
-      const reason = (err as Error).message || '离线翻译失败';
-      logWarn('离线翻译失败', { reason });
-      return { ok: false, message: `离线翻译失败：${reason}` };
+  const job = (async (): Promise<{ ok: boolean; translation?: string; message?: string; errorCode?: string }> => {
+    const chunks = splitForTranslate(text, OFFLINE_CHUNK_CHARS);
+    const parts: string[] = [];
+    for (const chunk of chunks) {
+      try {
+        const translated = await queueTranslate(() => translateOffline(chunk), 0);
+        parts.push(translated);
+      } catch (err) {
+        const reason = (err as Error).message || '离线翻译失败';
+        logWarn('离线翻译失败', { reason });
+        return { ok: false, message: `离线翻译失败：${reason}` };
+      }
     }
-  }
 
-  const merged = parts.filter((p) => p.trim()).join('\n\n');
-  if (!merged) return { ok: false, message: '离线模型没有返回译文' };
-  await translateStore.set(key, merged);
-  return { ok: true, translation: merged, errorCode: 'offline' };
+    const merged = parts.filter((p) => p.trim()).join('\n\n');
+    if (!merged) return { ok: false, message: '离线模型没有返回译文' };
+    await translateStore.set(key, merged);
+    return { ok: true, translation: merged, errorCode: 'offline' };
+  })();
+  offlinePending.set(key, job);
+  try {
+    return await job;
+  } finally {
+    offlinePending.delete(key);
+  }
 }
 
 async function runTranslate(
@@ -1006,7 +1026,13 @@ async function scanAll(gamePath: string) {
   const state = await readOrderState(gamePath);
   const mods = listMods(state.entries);
   const order = new Map<string, { enabled: boolean; index: number }>();
-  mods.forEach((m, index) => order.set(m.name.toLowerCase(), { enabled: m.enabled, index }));
+  // 重复行不能互相覆盖：位置按第一次出现算（与 checkOrder 一致），任一行启用就算启用
+  mods.forEach((m, index) => {
+    const key = m.name.toLowerCase();
+    const prev = order.get(key);
+    if (prev) prev.enabled = prev.enabled || m.enabled;
+    else order.set(key, { enabled: m.enabled, index });
+  });
 
   const list = await scanMods(modsDir(gamePath), { order });
   const folders = list.map((m) => m.folder);
@@ -1353,6 +1379,32 @@ async function removePendingPick(folder: string): Promise<void> {
   await writeFileAtomic(pendingPicksFile(), JSON.stringify(payload, null, 2));
 }
 
+/* ---------------- 自动关联「无结果」记录 ----------------
+ * 和待挑清单分开存：待挑是「搜到多条，等用户挑」，无结果是「搜过，确实没匹配到」。
+ * 持久化后重启仍能把这些模组标成「N网无结果」，不会和「还没搜过」混在一起。
+ */
+function linkMissesFile(): string {
+  return join(app.getPath('userData'), 'auto-link-misses.json');
+}
+
+async function readLinkMisses(): Promise<LinkMiss[]> {
+  return parseLinkMisses(await readTextFile(linkMissesFile()));
+}
+
+async function saveLinkMisses(items: LinkMiss[]): Promise<void> {
+  const payload = { at: Date.now(), items };
+  await writeFileAtomic(linkMissesFile(), JSON.stringify(payload, null, 2));
+}
+
+/** 某目录已确定关联（手填 / 自动认领 / 挑完 / 解除）后，清掉它的无结果标记 */
+async function removeLinkMiss(folder: string): Promise<void> {
+  const key = folder.toLowerCase();
+  const items = await readLinkMisses();
+  const left = items.filter((item) => item.folder.toLowerCase() !== key);
+  if (left.length === items.length) return;
+  await saveLinkMisses(left);
+}
+
 /* ---------------- N 网详情（名字 / 作者 / 简介） ----------------
  * 「最后填的那个链接」就是这个模组信息的依据：用户手填的 > 装完自动认领的 >
  * info.json 里的 homepage > 安装来源记录。有链接就去问 N 网要名字/作者/简介，
@@ -1410,15 +1462,28 @@ function scheduleNetMetaSave(): void {
 }
 
 /**
- * 某个模组当前该用哪个 N 网编号。优先级与详情面板、更新检查完全一致：
+ * 一批模组各自该用的 N 网编号。优先级与详情面板、更新检查完全一致：
  * 手动关联 > 安装来源记录 > info.json 里的 homepage。
+ *
+ * 并发读来源记录（而不是每个模组串行 await）：没有来源记录是常态，
+ * 112 个模组串行读 112 次会白白等一轮事件循环；并发有上限，也不会打满句柄。
  */
-async function modIdFor(folder: string, dir: string, homepage: string | null): Promise<number | null> {
-  const linked = await linkedModId(folder);
-  if (linked) return linked;
-  const meta = await readSourceMeta(dir);
-  if (meta) return meta.modId;
-  return modIdFromHomepage(homepage);
+async function modIdsFor(
+  mods: readonly { folder: string; path: string; homepage: string | null }[],
+  links: Map<string, ModLink>,
+): Promise<Map<string, number | null>> {
+  const ids = new Map<string, number | null>();
+  const missing: typeof mods[number][] = [];
+  for (const mod of mods) {
+    const linked = links.get(mod.folder)?.modId;
+    if (linked) ids.set(mod.folder, linked);
+    else missing.push(mod);
+  }
+  await mapLimit(missing, 16, async (mod) => {
+    const meta = await readSourceMeta(mod.path);
+    ids.set(mod.folder, meta ? meta.modId : modIdFromHomepage(mod.homepage));
+  });
+  return ids;
 }
 
 /* ---------------- 装完自动认领 N 网编号 ----------------
@@ -1432,6 +1497,8 @@ export interface AutoLinkSummary {
   message: string;
   linked: { folder: string; modId: number; name: string }[];
   ambiguous: { folder: string; total: number }[];
+  /** 搜过但 N 网没有匹配结果：落盘持久化，界面用来标「N网无结果」 */
+  noResult: LinkMiss[];
   /** 已有编号 / info.json 自带主页 / 搜不到 → 都算跳过 */
   skipped: number;
   failed: number;
@@ -1439,7 +1506,7 @@ export interface AutoLinkSummary {
 
 async function autoLinkMissing(folders: string[] | null): Promise<AutoLinkSummary> {
   const empty = (message: string): AutoLinkSummary => ({
-    ok: false, message, linked: [], ambiguous: [], skipped: 0, failed: 0,
+    ok: false, message, linked: [], ambiguous: [], noResult: [], skipped: 0, failed: 0,
   });
 
   const { gamePath, apiKey } = await loadSettings();
@@ -1448,6 +1515,7 @@ async function autoLinkMissing(folders: string[] | null): Promise<AutoLinkSummar
 
   const scan = await scanAll(gamePath);
   const links = await loadModLinks();
+  let misses = await readLinkMisses();
   const wanted = folders && folders.length > 0
     ? new Set(folders.map((f) => f.toLowerCase()))
     : null;
@@ -1459,18 +1527,41 @@ async function autoLinkMissing(folders: string[] | null): Promise<AutoLinkSummar
     (m) => !coreFolders.has(m.folder.toLowerCase()) && (!wanted || wanted.has(m.folder.toLowerCase())),
   );
   const summary: AutoLinkSummary = {
-    ok: true, message: '', linked: [], ambiguous: [], skipped: 0, failed: 0,
+    ok: true, message: '', linked: [], ambiguous: [], noResult: [], skipped: 0, failed: 0,
   };
   let changed = false;
+  let missesChanged = false;
+  const clearMiss = (folder: string): void => {
+    const key = folder.toLowerCase();
+    const left = misses.filter((item) => item.folder.toLowerCase() !== key);
+    if (left.length === misses.length) return;
+    misses = left;
+    missesChanged = true;
+  };
+  // 全量补全顺手裁掉磁盘上已经没了的旧目录；部分补全只处理安装的那几个，别动别人
+  if (!wanted) {
+    const alive = new Set(
+      scan.list
+        .filter((m) => !coreFolders.has(m.folder.toLowerCase()))
+        .map((m) => m.folder.toLowerCase()),
+    );
+    const left = misses.filter((item) => alive.has(item.folder.toLowerCase()));
+    if (left.length !== misses.length) {
+      misses = left;
+      missesChanged = true;
+    }
+  }
 
   for (const mod of targets) {
     // 已经有编号（手填或之前自动认领过）就别覆盖用户的决定
     if (links.has(mod.folder) || (mod.homepage && modIdFromHomepage(mod.homepage))) {
+      clearMiss(mod.folder);
       summary.skipped += 1;
       continue;
     }
     const keyword = toSearchQuery(searchNameFor(mod)).keyword;
     if (!keyword) {
+      clearMiss(mod.folder);
       summary.skipped += 1;
       continue;
     }
@@ -1500,6 +1591,7 @@ async function autoLinkMissing(folders: string[] | null): Promise<AutoLinkSummar
       }
     }
     if (!res.ok) {
+      // 网络/接口失败不是「搜不到」：保留旧标记，也不新标无结果
       summary.failed += 1;
       logWarn(`自动关联失败 ${mod.folder}`, { keyword: usedKeyword, error: res.error ?? '未说明' });
       continue;
@@ -1513,24 +1605,46 @@ async function autoLinkMissing(folders: string[] | null): Promise<AutoLinkSummar
         at: Date.now(),
         auto: true,
       });
+      clearMiss(mod.folder);
       changed = true;
       summary.linked.push({ folder: mod.folder, modId: decision.link.modId, name: decision.link.name });
       logInfo(`已自动关联 ${mod.folder} → #${decision.link.modId} ${decision.link.name}`, { keyword: usedKeyword });
     } else {
-      if (decision.outcome === 'ambiguous') summary.ambiguous.push({ folder: mod.folder, total: decision.total });
-      else summary.skipped += 1;
+      if (decision.outcome === 'ambiguous') {
+        clearMiss(mod.folder);
+        summary.ambiguous.push({ folder: mod.folder, total: decision.total });
+      } else {
+        const miss: LinkMiss = { folder: mod.folder, keyword: usedKeyword, at: Date.now() };
+        misses = mergeLinkMiss(misses, miss);
+        missesChanged = true;
+        summary.noResult.push(miss);
+        summary.skipped += 1;
+      }
       logInfo(`自动关联跳过 ${mod.folder}`, { keyword: usedKeyword, reason: decision.reason });
     }
   }
 
   if (changed) await saveModLinks();
+  if (missesChanged) await saveLinkMisses(misses);
+  // 这次确认「无结果」的目录如果还留在旧的待挑清单里，先划掉，免得两边冲突把它藏起来
+  if (summary.noResult.length > 0) {
+    const missKeys = new Set(summary.noResult.map((item) => item.folder.toLowerCase()));
+    const pending = await readPendingPicks();
+    const left = pending.items.filter((item) => !missKeys.has(item.folder.toLowerCase()));
+    if (left.length !== pending.items.length) {
+      await writeFileAtomic(pendingPicksFile(), JSON.stringify({ at: pending.at, items: left }, null, 2));
+    }
+  }
   // 点到具体目录名：只说「N 个模组搜到多条结果」，用户还得逐个翻找是哪个（issue #2 第 1 条）
   const ambigNames = summary.ambiguous.slice(0, 3).map((item) => item.folder).join('、');
+  const missNames = summary.noResult.slice(0, 3).map((item) => item.folder).join('、');
   summary.message = summary.linked.length
     ? `自动关联了 ${summary.linked.length} 个模组`
     : summary.ambiguous.length
       ? `${summary.ambiguous.length} 个模组搜到多条结果，已留空等你挑：${ambigNames}${summary.ambiguous.length > 3 ? ' 等' : ''}`
-      : '没有可自动关联的模组';
+      : summary.noResult.length
+        ? `${summary.noResult.length} 个模组在 N 网搜不到结果，已标记为「N网无结果」：${missNames}${summary.noResult.length > 3 ? ' 等' : ''}`
+        : '没有可自动关联的模组';
   // 落一份待挑清单：弹窗关掉、程序重启都还能接着挑（见 pendingPicksFile）
   await savePendingPicks(summary.ambiguous);
   return summary;
@@ -1651,17 +1765,16 @@ async function pruneOrphanCaches(): Promise<{ overrides: number; meta: number; c
   if (covers.size > 0) {
     // 一个 modId 可能被多条来源指向：手填关联、安装记录、info.json 自带主页
     const used = new Set<string>();
-    const links = new Map([...((await loadModLinks()) ?? new Map())].map(([key, value]) => [key.toLowerCase(), value]));
-    for (const folder of dirs) {
+    const links = new Map([...(await loadModLinks())].map(([key, value]) => [key.toLowerCase(), value]));
+    await mapLimit(dirs, 16, async (folder) => {
       const link = links.get(folder.toLowerCase());
       if (link) used.add(String(link.modId));
       const full = join(dir, folder);
-      const source = await readSourceMeta(full);
+      const [source, info] = await Promise.all([readSourceMeta(full), readModInfo(full)]);
       if (source) used.add(String(source.modId));
-      const info = await readModInfo(full);
       const fromHome = modIdFromHomepage(info.homepage);
       if (fromHome) used.add(String(fromHome));
-    }
+    });
     for (const key of [...covers.keys()]) {
       if (used.has(key)) continue;
       covers.delete(key);
@@ -1674,14 +1787,86 @@ async function pruneOrphanCaches(): Promise<{ overrides: number; meta: number; c
   return removed;
 }
 
+/* ---------------- 缓存清理 ----------------
+ * 用户按类型勾选要清的缓存；只动 core/cacheCleanup.ts 白名单里的固定缓存文件，
+ * 每条路径都由 userData 根目录拼出来，渲染层只传类型 id，传不进任意路径。
+ */
+interface CacheStatsItem {
+  id: CacheCleanupKind;
+  bytes: number;
+  files: number;
+}
+
+function cacheFullPaths(kind: CacheCleanupKind): string[] {
+  if (kind === 'logs') return [];
+  const base = app.getPath('userData');
+  return cacheFileNames(kind).map((name) => join(base, name));
+}
+
+async function statCacheKind(kind: CacheCleanupKind): Promise<CacheStatsItem> {
+  if (kind === 'logs') {
+    const files = appLogger ? await appLogger.files() : [];
+    return { id: kind, bytes: files.reduce((sum, file) => sum + file.bytes, 0), files: files.length };
+  }
+  let bytes = 0;
+  let files = 0;
+  for (const file of cacheFullPaths(kind)) {
+    const info = await stat(file).catch(() => null);
+    if (info?.isFile()) {
+      bytes += info.size;
+      files += 1;
+    }
+  }
+  return { id: kind, bytes, files };
+}
+
+async function clearCacheKind(kind: CacheCleanupKind): Promise<{ files: number; bytes: number }> {
+  if (kind === 'logs') {
+    return appLogger ? appLogger.clearAll() : { files: 0, bytes: 0 };
+  }
+  if (kind === 'translation') {
+    if (translateCacheTimer) {
+      clearTimeout(translateCacheTimer);
+      translateCacheTimer = null;
+    }
+    (await loadTranslateCache()).clear();
+  } else if (kind === 'covers') {
+    if (coverCacheTimer) {
+      clearTimeout(coverCacheTimer);
+      coverCacheTimer = null;
+    }
+    (await loadCoverCache()).clear();
+  } else if (kind === 'nexusMeta') {
+    if (netMetaTimer) {
+      clearTimeout(netMetaTimer);
+      netMetaTimer = null;
+    }
+    (await loadNetMeta()).clear();
+  }
+  // updates / autoLink 都是每次用到时从磁盘读，没有常驻内存要清
+  let files = 0;
+  let bytes = 0;
+  for (const file of cacheFullPaths(kind)) {
+    const info = await stat(file).catch(() => null);
+    if (!info?.isFile()) continue;
+    await rm(file, { force: true });
+    files += 1;
+    bytes += info.size;
+  }
+  return { files, bytes };
+}
+
 async function collectDiagnoseFacts(): Promise<{ facts: DiagnoseFacts; result: DiagnoseResult }> {
   const settings = await loadSettings();
   const gamePath = settings.gamePath ? settings.gamePath : null;
   const gamePathExists = Boolean(gamePath && existsSync(gamePath));
   const modsDirExists = Boolean(gamePath && existsSync(modsDir(gamePath)));
 
-  const probe = gamePath && gamePathExists ? await probeGame(gamePath) : null;
-  const scan = gamePath && gamePathExists && modsDirExists ? await scanAll(gamePath) : null;
+  // 环境探测和模组扫描互不依赖，并发跑省一段串行等待
+  const [probe, scan] = await Promise.all([
+    gamePath && gamePathExists ? probeGame(gamePath) : Promise.resolve(null),
+    gamePath && gamePathExists && modsDirExists ? scanAll(gamePath) : Promise.resolve(null),
+  ]);
 
   // 依赖体检（AML 的 require / load_after）已经不参与诊断了：作者写的是 AML 内部
   // 模块名，和 mods/ 下的目录名对不上，一屏全是假警报。诊断里那两个数字恒为 0。
@@ -1993,16 +2178,17 @@ function registerIpc(): void {
     const links = await loadModLinks();
     const overrides = await loadModOverrides();
     const cache = await loadNetMeta();
-    const mods: InstalledMod[] = [];
-    for (const mod of scan.list) {
+    // 手填的名称 / 版本 / 作者 / 简介同样在这一层合并，overridden 告诉界面哪些是用户填的
+    const mergedMods = scan.list.map((mod) => {
       const link = links.get(mod.folder);
       const withLink = link ? { ...mod, homepage: link.url } : mod;
-      // 手填的名称 / 版本 / 作者 / 简介同样在这一层合并，overridden 告诉界面哪些是用户填的
-      const merged = applyOverride(withLink, overrides.get(mod.folder));
-      // 详情缓存有就直接补上（零网络）：首次启动列表里的简介不会先空一下再跳出来
-      const modId = await modIdFor(mod.folder, mod.path, merged.homepage);
-      mods.push(mergeNetDetail(merged, modId ? cache.get(mod.folder) : null));
-    }
+      return applyOverride(withLink, overrides.get(mod.folder));
+    });
+    // 详情缓存有就直接补上（零网络）：首次启动列表里的简介不会先空一下再跳出来
+    const ids = await modIdsFor(mergedMods, links);
+    const mods: InstalledMod[] = mergedMods.map((merged) =>
+      mergeNetDetail(merged, ids.get(merged.folder) ? cache.get(merged.folder) : null),
+    );
     logInfo('扫描 mods', { mods: mods.length, depProblems: scan.depProblems.length, ms: Date.now() - started });
     return {
       ok: true,
@@ -2030,10 +2216,14 @@ function registerIpc(): void {
     const cache = await loadNetMeta();
 
     /** 目录 → 编号；同一编号多个目录只问一次 */
+    const withLinks = scan.list.map((mod) => ({
+      ...mod,
+      homepage: links.get(mod.folder)?.url ?? mod.homepage,
+    }));
+    const ids = await modIdsFor(withLinks, links);
     const wanted: { folder: string; modId: number }[] = [];
-    for (const mod of scan.list) {
-      const homepage = links.get(mod.folder)?.url ?? mod.homepage;
-      const modId = await modIdFor(mod.folder, mod.path, homepage);
+    for (const mod of withLinks) {
+      const modId = ids.get(mod.folder);
       if (!modId) continue;
       wanted.push({ folder: mod.folder, modId });
     }
@@ -2102,10 +2292,22 @@ function registerIpc(): void {
     return { ok: true, details: Object.fromEntries(cache) };
   });
 
-  /** 读全部手动关联：详情面板要显示「当前关联到哪个编号」 */
+  /** 读全部手动关联：详情面板要显示「当前关联到哪个编号」；顺带返回仍有效的「N网无结果」标记 */
   ipcMain.handle('links:read', async () => {
     const links = await loadModLinks();
-    return { ok: true, links: Object.fromEntries(links) };
+    const { gamePath } = await loadSettings();
+    let noResults: LinkMiss[] = [];
+    if (gamePath) {
+      const dir = modsDir(gamePath);
+      const pending = new Set((await readPendingPicks()).items.map((item) => item.folder.toLowerCase()));
+      const linked = new Set([...links.keys()].map((folder) => folder.toLowerCase()));
+      const misses = await readLinkMisses();
+      noResults = misses.filter((item) => {
+        const key = item.folder.toLowerCase();
+        return !linked.has(key) && !pending.has(key) && existsSync(join(dir, item.folder));
+      });
+    }
+    return { ok: true, links: Object.fromEntries(links), noResults };
   });
 
   /**
@@ -2129,6 +2331,8 @@ function registerIpc(): void {
     if (!raw) {
       links.delete(safe);
       await saveModLinks();
+      // 解除关联后退回「未关联」；旧的「N网无结果」结论也不再适用
+      await removeLinkMiss(safe);
       // 链接没了，之前按旧链接缓存的详情也就不作数了
       const cache = await loadNetMeta();
       if (cache.delete(safe)) scheduleNetMetaSave();
@@ -2147,8 +2351,9 @@ function registerIpc(): void {
     const dup = [...links.entries()].find(([other, link]) => other !== safe && link.modId === modId);
     links.set(safe, { modId, url: modPageUrl(modId), at: Date.now() });
     await saveModLinks();
-    // 这个目录已经定了，待挑清单里就不该再占一行
+    // 这个目录已经定了：待挑清单和无结果标记都不该再占着
     await removePendingPick(safe);
+    await removeLinkMiss(safe);
     // 「最后填的这个链接」说了算：旧链接缓存出来的名字/简介立刻作废
     const cache = await loadNetMeta();
     const seeded = netDetailFromCandidate(seed, modId);
@@ -2524,27 +2729,6 @@ function registerIpc(): void {
     checkRulesUpdate(opts?.auto === true),
   );
 
-  /** 打开「提交规则纠错」的 GitHub Issue 预填页；只在用户点击时打开浏览器 */
-  ipcMain.handle('rules:openFeedback', async (_e, payload?: { summary?: string; lang?: string }) => {
-    const store = await loadRulesStore();
-    const version = store?.version ?? '';
-    const summary = typeof payload?.summary === 'string' ? payload.summary : '';
-    const lang = payload?.lang === 'en' ? 'en' : 'zh';
-    const url = buildRuleFeedbackUrl({
-      rulesVersion: version,
-      appVersion: app.getVersion(),
-      summary,
-      lang,
-    });
-    try {
-      await shell.openExternal(url);
-    } catch (err) {
-      return { ok: false, message: `打不开纠错页面：${describeError(err)}` };
-    }
-    logInfo('打开规则纠错页', { version });
-    return { ok: true };
-  });
-
   /**
    * 导入社区规则包。
    *
@@ -2638,9 +2822,11 @@ function registerIpc(): void {
   });
 
   ipcMain.handle('rules:clear', async () => {
+    // 先删文件再清内存：删除失败时界面仍与磁盘一致；顺手删掉自动备份，避免旧规则残留
+    await rm(rulesFile(), { force: true });
+    await rm(`${rulesFile()}.bak`, { force: true });
     rulesStoreCache = null;
     setActiveRules(null);
-    await rm(rulesFile(), { force: true });
     // 清掉 ETag，下次手动获取 / 自动获取都走完整响应
     const updateState = await loadRulesUpdateState();
     const nextState: RulesUpdateState = { ...updateState, etag: '', lastModified: '', latestVersion: '' };
@@ -3923,8 +4109,14 @@ function registerIpc(): void {
   ipcMain.handle('translate:clearCache', async () => {
     const cache = await loadTranslateCache();
     const cleared = cache.size;
+    // 先停掉还没落盘的旧定时器，防止清空后又被旧数据写回去
+    if (translateCacheTimer) {
+      clearTimeout(translateCacheTimer);
+      translateCacheTimer = null;
+    }
     cache.clear();
-    await writeFileAtomic(translateCacheFile(), '{}');
+    await writeFileAtomic(translateCacheFile(), '{}', { backup: false });
+    await rm(`${translateCacheFile()}.bak`, { force: true });
     logInfo('清空译文缓存', { cleared });
     return { ok: true, cleared };
   });
@@ -4710,6 +4902,53 @@ function applyZoom(scale: number): void {
     logs: logsDir(),
     packaged: app.isPackaged,
   }));
+
+  /* ---------- 分类缓存清理 ---------- */
+
+  ipcMain.handle('caches:stats', async () => {
+    try {
+      const items = await Promise.all(CACHE_CLEANUP_KINDS.map((kind) => statCacheKind(kind)));
+      return {
+        ok: true,
+        items,
+        totalBytes: items.reduce((sum, item) => sum + item.bytes, 0),
+        dir: app.getPath('userData'),
+      };
+    } catch (err) {
+      return { ok: false, message: describeError(err), items: [], totalBytes: 0 };
+    }
+  });
+
+  ipcMain.handle('caches:clean', async (_e, rawKinds: unknown) => {
+    const kinds = normalizeCacheCleanupKinds(rawKinds);
+    if (kinds.length === 0) {
+      return { ok: false, message: '请选择要清理的缓存类型', cleared: [], failed: [], freedBytes: 0, removedFiles: 0 };
+    }
+    const cleared: { id: CacheCleanupKind; files: number; bytes: number }[] = [];
+    const failed: { id: CacheCleanupKind; message: string }[] = [];
+    for (const id of kinds) {
+      try {
+        const result = await clearCacheKind(id);
+        cleared.push({ id, ...result });
+      } catch (err) {
+        const message = describeError(err);
+        failed.push({ id, message });
+        logWarn('清理缓存类型失败', { kind: id, error: message });
+      }
+    }
+    const freedBytes = cleared.reduce((sum, item) => sum + item.bytes, 0);
+    const removedFiles = cleared.reduce((sum, item) => sum + item.files, 0);
+    logInfo('清理缓存', {
+      kinds: cleared.map((item) => item.id),
+      freedBytes,
+      removedFiles,
+      failed: failed.map((item) => item.id),
+    });
+    // 日志有 400ms 缓冲：清完日志立刻落一条新记录，再等落盘，
+    // 否则界面紧接着回来统计会把刚生成的日志算成 0。
+    if (appLogger) await appLogger.flush();
+    return { ok: failed.length === 0, cleared, failed, freedBytes, removedFiles };
+  });
 }
 
 /* ---------- 托盘与开机自启 ---------- */

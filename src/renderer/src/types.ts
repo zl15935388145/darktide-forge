@@ -139,15 +139,24 @@ export interface AutoInstalledPayload {
   message: string | null;
 }
 
+/** 自动补全搜过、但 N 网没有匹配结果的目录（主进程落盘，重启后仍在） */
+export interface LinkMiss {
+  folder: string;
+  keyword: string;
+  at: number;
+}
+
 /**
  * 装完「按名字自动认领 N 网编号」的结果。
- * linked 是唯一命中、已写进 mod-links.json 的；ambiguous 是搜到多条、故意留空的。
+ * linked 是唯一命中、已写进 mod-links.json 的；ambiguous 是搜到多条、故意留空的；
+ * noResult 是搜过但 N 网没有匹配结果的。
  */
 export interface AutoLinkSummary {
   ok: boolean;
   message: string;
   linked: { folder: string; modId: number; name: string }[];
   ambiguous: { folder: string; total: number }[];
+  noResult: LinkMiss[];
   skipped: number;
   failed: number;
 }
@@ -466,6 +475,32 @@ export type UpdateState =
   | { status: 'ready'; version: string }
   | { status: 'error'; message: string };
 
+/** 分类缓存清理的类型 id（与 core/cacheCleanup.ts 白名单一一对应） */
+export type CacheCleanupKind = 'translation' | 'covers' | 'nexusMeta' | 'updates' | 'autoLink' | 'logs';
+
+export interface CacheStatsItem {
+  id: CacheCleanupKind;
+  bytes: number;
+  files: number;
+}
+
+export interface CacheStatsResponse {
+  ok: boolean;
+  message?: string;
+  items: CacheStatsItem[];
+  totalBytes: number;
+  dir?: string;
+}
+
+export interface CacheCleanResult {
+  ok: boolean;
+  message?: string;
+  cleared: { id: CacheCleanupKind; files: number; bytes: number }[];
+  failed: { id: CacheCleanupKind; message: string }[];
+  freedBytes: number;
+  removedFiles: number;
+}
+
 export interface ForgeApi {
   getSettings(): Promise<Settings>;
   /** 保存游戏目录。force=true 跳过「像不像游戏目录」的确认（用户坚持使用时） */
@@ -552,9 +587,7 @@ export interface ForgeApi {
   rulesStatus(): Promise<RulesStatus>;
   /** 检查并拉取规则包更新；{ auto: true } 会遵守自动更新开关与 24h / 游戏更新节流 */
   rulesCheckUpdate(opts?: { auto?: boolean }): Promise<RulesCheckUpdateResult>;
-  /** 打开规则纠错 Issue 预填页 */
-  rulesOpenFeedback(payload?: { summary?: string; lang?: 'zh' | 'en' }): Promise<{ ok: boolean; message?: string }>;
-  rulesImport(file?: string): Promise<RulesStatus & { canceled?: boolean }>;
+    rulesImport(file?: string): Promise<RulesStatus & { canceled?: boolean }>;
   rulesClear(): Promise<{ ok: boolean }>;
   /** 打开上游数据文件的页面：rules = 社区规则表，modDb = 模组中文名库 */
   openDataSource(kind: 'rules' | 'modDb'): Promise<{ ok: boolean; url?: string; message?: string }>;
@@ -716,7 +749,11 @@ export interface ForgeApi {
     bytes?: number;
     rows?: number;
   }>;
-  readModLinks(): Promise<{ ok: boolean; links: Record<string, { modId: number; url: string; at: number; auto?: boolean }> }>;
+  readModLinks(): Promise<{
+    ok: boolean;
+    links: Record<string, { modId: number; url: string; at: number; auto?: boolean }>;
+    noResults?: LinkMiss[];
+  }>;
   setModLink(
     folder: string,
     input: string,
@@ -840,6 +877,9 @@ export interface ForgeApi {
   logOpenDir(): Promise<{ ok: boolean }>;
   logClear(): Promise<{ ok: boolean; message?: string }>;
   logStats(): Promise<{ ok: boolean; bytes: number; files: { name: string; bytes: number }[]; dir: string }>;
+  /** 分类缓存清理：按类型统计 / 清理过期或可重建的缓存 */
+  cacheStats(): Promise<CacheStatsResponse>;
+  cleanCaches(kinds: CacheCleanupKind[]): Promise<CacheCleanResult>;
   trashList(): Promise<{ ok: boolean; dir: string; items: TrashItem[]; bytes: number }>;
   trashOpen(): Promise<{ ok: boolean; message?: string; dir?: string }>;
   trashClear(name?: string): Promise<{ ok: boolean; message?: string; removed: number; bytes: number }>;

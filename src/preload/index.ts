@@ -44,10 +44,7 @@ const api = {
   rulesStatus: () => ipcRenderer.invoke('rules:status'),
   /** 检查 / 拉取规则包更新；{ auto: true } 会遵守自动更新开关与 24h / 游戏更新节流 */
   rulesCheckUpdate: (opts?: { auto?: boolean }) => ipcRenderer.invoke('rules:checkUpdate', opts),
-  /** 打开规则纠错 Issue 预填页（只带规则版本、诊断摘要和软件版本，不上传其他数据） */
-  rulesOpenFeedback: (payload?: { summary?: string; lang?: 'zh' | 'en' }) =>
-    ipcRenderer.invoke('rules:openFeedback', payload),
-  /** 导入规则包；带路径时直接用（拖文件），不带就弹对话框 */
+    /** 导入规则包；带路径时直接用（拖文件），不带就弹对话框 */
   rulesImport: (file?: string) => ipcRenderer.invoke('rules:import', file),
   /** 移除本机规则包 */
   rulesClear: () => ipcRenderer.invoke('rules:clear'),
@@ -195,6 +192,11 @@ const api = {
   logOpenDir: () => ipcRenderer.invoke('log:openDir'),
   logClear: () => ipcRenderer.invoke('log:clear'),
   logStats: () => ipcRenderer.invoke('logs:stats'),
+  /** 分类缓存清理：先看每种缓存占多少，再按勾选的类型清理（主进程只认固定白名单） */
+  cacheStats: () => ipcRenderer.invoke('caches:stats'),
+  cleanCaches: (
+    kinds: ('translation' | 'covers' | 'nexusMeta' | 'updates' | 'autoLink' | 'logs')[],
+  ) => ipcRenderer.invoke('caches:clean', kinds),
   /** 回收站：被卸载 / 覆盖安装的旧模组目录都在这儿，占地方但能救回来 */
   trashList: () => ipcRenderer.invoke('trash:list'),
   trashOpen: () => ipcRenderer.invoke('trash:open'),
