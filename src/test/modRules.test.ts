@@ -71,9 +71,13 @@ test('导入后的表能被设成当前表，清掉后回到空表', () => {
   assert.equal(activeRules().version, EMPTY_RULES.version);
 });
 
-test('过时模组按大小写不敏感命中，未安装的不报', () => {
+test('过时模组：只报已安装且启用着的，大小写不敏感；禁用或未安装不报', () => {
   const found = ruleFindings(RULES, ['oldmod', 'Clock'], ['oldmod', 'Clock'], ['oldmod', 'Clock']);
   assert.deepEqual(found.obsolete, ['oldmod']);
+
+  // 禁用了就不再算问题：点「全部禁用」后这条提示必须消失
+  const disabled = ruleFindings(RULES, ['oldmod', 'Clock'], ['oldmod', 'Clock'], ['Clock']);
+  assert.deepEqual(disabled.obsolete, []);
 });
 
 test('互斥只在两个都启用时才报；一个禁用就不报', () => {

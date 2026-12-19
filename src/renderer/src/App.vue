@@ -9,6 +9,8 @@ import type {
   InstalledMod,
   InstallPreview,
   InstallResult,
+  LinkCandidate,
+  LinkCandidateSeed,
   LoaderInstallResult,
   LogLine,
   ModSource,
@@ -21,6 +23,7 @@ import type {
   OrderEntry,
   OrderIssue,
   PendingNxm,
+  PendingPick,
   RuleFindings,
   RulesStatus,
   Settings,
@@ -114,6 +117,10 @@ type ForgePalette = {
   warn: string;
   danger: string;
   dangerText: string;
+  /** 信息色：原来 infoColor 写死 #7196b5，六套主题共用一个蓝，跟配色不搭 */
+  info: string;
+  /** 亮色系标记：悬停/按下要往「更深」走，深色系往「更亮」走 */
+  light?: boolean;
 };
 /* 默认暗色：与 style.css 的 :root 一一对应（帝国军事终端色板） */
 const DARK_PALETTE: ForgePalette = {
@@ -125,7 +132,8 @@ const DARK_PALETTE: ForgePalette = {
   lineSoft: '#2a2e30',
   text: '#e5e1d8',
   text2: '#a7a69f',
-  text3: '#737875',
+  /* 辅助文字：与 style.css 的 --text-3 保持一致（原 #737875 只有 3.7:1） */
+  text3: '#959896',
   brass: '#d6a34a',
   brass2: '#e6bd75',
   onBrass: '#171717',
@@ -133,6 +141,7 @@ const DARK_PALETTE: ForgePalette = {
   warn: '#d6a34a',
   danger: '#b94b43',
   dangerText: '#e0938d',
+  info: '#7196b5',
 };
 const LIGHT_PALETTE: ForgePalette = {
   bg: '#f2f0eb',
@@ -143,14 +152,17 @@ const LIGHT_PALETTE: ForgePalette = {
   lineSoft: '#ece8e0',
   text: '#1d1f23',
   text2: '#5c6068',
-  text3: '#8d9199',
-  brass: '#9a7626',
-  brass2: '#7d5f1c',
+  text3: '#6a6d74',
+  /* 亮色下的铜色压深：#9a7626 放白字只有 4.21:1；#87661b 白底 5.32、页面底 4.67 */
+  brass: '#87661b',
+  brass2: '#6d5316',
   onBrass: '#ffffff',
   ok: '#2f7a58',
   warn: '#9a6f1d',
   danger: '#a83f38',
   dangerText: '#a83f38',
+  info: '#3f6f95',
+  light: true,
 };
 /** 深海：蓝黑底 + 冰蓝强调，冷到发青的那种工业舱室 */
 const DEEP_PALETTE: ForgePalette = {
@@ -162,7 +174,7 @@ const DEEP_PALETTE: ForgePalette = {
   lineSoft: '#16222e',
   text: '#dbe6f0',
   text2: '#93a5b8',
-  text3: '#5f7286',
+  text3: '#7d8d9d',
   brass: '#4f9ec4',
   brass2: '#7cc2e0',
   onBrass: '#04141d',
@@ -170,6 +182,7 @@ const DEEP_PALETTE: ForgePalette = {
   warn: '#c9963f',
   danger: '#c4514a',
   dangerText: '#e0938d',
+  info: '#5b9ec9',
 };
 /** 苔原：墨绿底 + 苔绿强调，像潮湿的废旧管线 */
 const TUNDRA_PALETTE: ForgePalette = {
@@ -181,7 +194,7 @@ const TUNDRA_PALETTE: ForgePalette = {
   lineSoft: '#1a241f',
   text: '#e2e8e0',
   text2: '#9baaa0',
-  text3: '#68786f',
+  text3: '#818f88',
   brass: '#9ab55e',
   brass2: '#b8d17e',
   onBrass: '#10180c',
@@ -189,6 +202,7 @@ const TUNDRA_PALETTE: ForgePalette = {
   warn: '#c9a94f',
   danger: '#c4544a',
   dangerText: '#e0938d',
+  info: '#6a9bb5',
 };
 /** 暮紫：紫黑底 + 紫罗兰强调，尽头是亚空间的颜色 */
 const DUSK_PALETTE: ForgePalette = {
@@ -200,7 +214,7 @@ const DUSK_PALETTE: ForgePalette = {
   lineSoft: '#241c2e',
   text: '#e8e2f0',
   text2: '#a89db8',
-  text3: '#75688a',
+  text3: '#8e849f',
   brass: '#a07fd0',
   brass2: '#c0a2e6',
   onBrass: '#14091f',
@@ -208,6 +222,7 @@ const DUSK_PALETTE: ForgePalette = {
   warn: '#c9963f',
   danger: '#c4514a',
   dangerText: '#e0938d',
+  info: '#8195c9',
 };
 /** 暖沙：暗褐底 + 沙金强调，比默认的铜色更暖更旧 */
 const SAND_PALETTE: ForgePalette = {
@@ -219,7 +234,7 @@ const SAND_PALETTE: ForgePalette = {
   lineSoft: '#29241c',
   text: '#ece5d8',
   text2: '#b0a692',
-  text3: '#7a7263',
+  text3: '#948e82',
   brass: '#d3a95a',
   brass2: '#e8c684',
   onBrass: '#1a1408',
@@ -227,6 +242,7 @@ const SAND_PALETTE: ForgePalette = {
   warn: '#d0a24f',
   danger: '#c0604f',
   dangerText: '#e89a8c',
+  info: '#7d97ad',
 };
 const PALETTES: Record<ThemeName, ForgePalette> = {
   dark: DARK_PALETTE,
@@ -267,16 +283,18 @@ function lightenOf(hex: string, amount: number): string {
     .join('')}`;
 }
 function buildThemeOverrides(p: ForgePalette): GlobalThemeOverrides {
-  // 主色三档：默认、悬停提亮一档、按下压暗一档，六套主题自动推导
-  const brassHover = lightenOf(p.brass, 0.12);
-  const brassPressed = shadeOf(p.brass, 0.16);
+  /* 主色三档：深色主题悬停提亮、按下压暗；亮色主题反过来 ——
+     亮色底上的铜色已经压得很深，再提亮会掉到 4.5:1 以下，所以悬停也往深走。
+     按下只压 10%：原来压 16%，暮紫按下态上的深色字只剩 4.35:1 */
+  const brassHover = p.light ? shadeOf(p.brass, 0.1) : lightenOf(p.brass, 0.12);
+  const brassPressed = p.light ? shadeOf(p.brass, 0.2) : shadeOf(p.brass, 0.1);
   return {
     common: {
       primaryColor: p.brass,
       primaryColorHover: brassHover,
       primaryColorPressed: brassPressed,
       primaryColorSuppl: brassHover,
-      infoColor: '#7196b5',
+      infoColor: p.info,
       successColor: p.ok,
       warningColor: p.warn,
       errorColor: p.danger,
@@ -482,21 +500,84 @@ watch(selected, () => {
     if (detailScroll.value) detailScroll.value.scrollTop = 0;
   });
   // 换模组时把灯箱关掉，否则还停在上一个的封面上
+  lightboxAnim?.cancel();
+  lightboxAnim = null;
   lightboxSrc.value = null;
+  lightboxLabel.value = null;
+  lightboxOrigin.value = null;
   // 分类输入框也清掉，不然上个模组没提交的分类会跟着串过来
   detailTagDraft.value = '';
 });
 /** 详情封面放大：存当前放大的图地址；fit 为 true 表示整图适配屏幕，点一下切成原尺寸可拖看 */
 const lightboxSrc = ref<string | null>(null);
 const lightboxFit = ref(true);
-function openLightbox(src: string | undefined): void {
+/** 灯箱底部显示的名字：从候选/待挑弹窗点开时没有选中模组，由调用方把这一行的名字传进来 */
+const lightboxLabel = ref<string | null>(null);
+/** 打开灯箱时被点的那块缩略图的位置：灯箱从它这里放大出来（emil-apple-design › 空间一致性：从触发源出发） */
+type LightboxOrigin = { left: number; top: number; width: number; height: number };
+const lightboxOrigin = ref<LightboxOrigin | null>(null);
+const lightboxImgEl = ref<HTMLImageElement | null>(null);
+let lightboxAnim: Animation | null = null;
+function openLightbox(src: string | undefined, label?: string, from?: EventTarget | null): void {
   if (!src) return;
+  const host = from instanceof Element ? from : document.activeElement instanceof Element ? document.activeElement : null;
+  const rect = host?.getBoundingClientRect();
+  lightboxOrigin.value =
+    rect && rect.width > 2 && rect.height > 2
+      ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+      : null;
   lightboxSrc.value = src;
   lightboxFit.value = true;
+  lightboxLabel.value = label ?? null;
 }
 function closeLightbox(): void {
+  lightboxAnim?.cancel();
+  lightboxAnim = null;
   lightboxSrc.value = null;
+  lightboxLabel.value = null;
 }
+// 灯箱出场：从被点缩略图的位置/大小放大到屏幕中央的最终尺寸（FLIP，只动 transform/opacity，走合成层）。
+// 用 Web Animations 而不是 CSS transition：中途关掉时 cancel() 即可打断，不会出现「动画抢着把图再弹回来」。
+watch(lightboxSrc, async (src) => {
+  if (!src) return;
+  const origin = lightboxOrigin.value;
+  if (!origin) return;
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  await nextTick();
+  const img = lightboxImgEl.value;
+  if (!img) return;
+  if (!(img.complete && img.naturalWidth > 0)) {
+    // 等原图尺寸落定再量最终位置；最多等 320ms，网络慢就直接按当前位置淡入，不拖住交互
+    await new Promise<void>((resolve) => {
+      const done = (): void => {
+        img.removeEventListener('load', done);
+        img.removeEventListener('error', done);
+        resolve();
+      };
+      img.addEventListener('load', done);
+      img.addEventListener('error', done);
+      setTimeout(done, 320);
+    });
+  }
+  if (lightboxSrc.value !== src) return;
+  const box = img.getBoundingClientRect();
+  if (box.width <= 0 || box.height <= 0) return;
+  const dx = origin.left + origin.width / 2 - (box.left + box.width / 2);
+  const dy = origin.top + origin.height / 2 - (box.top + box.height / 2);
+  // 方形缩略图放到宽幅封面时宽高比不同：取较小比例（等比缩放），让它从缩略图那一块「长」出来且不拉变形
+  const scale = Math.max(0.06, Math.min(origin.width / box.width, origin.height / box.height));
+  lightboxAnim?.cancel();
+  lightboxAnim = img.animate(
+    [
+      { transform: `translate(${dx}px, ${dy}px) scale(${scale})`, opacity: 0.35 },
+      { transform: 'translate(0, 0) scale(1)', opacity: 1 },
+    ],
+    { duration: 260, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' },
+  );
+  lightboxAnim.onfinish = () => {
+    lightboxAnim = null;
+  };
+});
 const loading = ref(false);
 const query = ref('');
 /** 安装是两段式的：先批量体检，用户勾选确认后才逐个落盘 */
@@ -1359,7 +1440,12 @@ const selectedMod = computed(() => mods.value.find((m) => m.folder === selected.
  * 鼠标进列表、滚动或拖动时露出来，停下 0.9 秒自己淡出。
  */
 const tbodyEl = ref<HTMLElement | null>(null);
-const tableSb = ref({ show: false, on: false, dragging: false, top: 0, height: 0 });
+/**
+ * 浮动滚动条走命令式 DOM 操作，不进响应式。
+ * 以前每次 scroll 都改一个 ref，Scroll 一帧触发一次整页（110 行）重渲染，
+ * 实测滚十次要 600ms+；现在只改这一根条的 style 和 class，Vue 一点活都不用干。
+ */
+const tbodySbEl = ref<HTMLElement | null>(null);
 let sbIdleTimer = 0;
 let sbDragging = false;
 let sbDragStart = { y: 0, top: 0 };
@@ -1374,33 +1460,32 @@ function tableSbMetrics(): { view: number; total: number; height: number; track:
 }
 function syncTableSb(): void {
   const el = tbodyEl.value;
+  const sb = tbodySbEl.value;
+  if (!sb) return;
   const m = tableSbMetrics();
   if (!el || !m) {
-    if (tableSb.value.show) tableSb.value = { show: false, on: false, dragging: false, top: 0, height: 0 };
+    sb.classList.remove('on', 'dragging');
     return;
   }
   const progress = el.scrollTop / (m.total - m.view);
-  tableSb.value = {
-    ...tableSb.value,
-    show: true,
-    top: el.offsetTop + Math.round(progress * m.track),
-    height: m.height,
-  };
+  sb.style.top = `${el.offsetTop + Math.round(progress * m.track)}px`;
+  sb.style.height = `${m.height}px`;
 }
 function pokeTableSb(): void {
   syncTableSb();
-  if (!tableSb.value.show) return;
-  tableSb.value = { ...tableSb.value, on: true };
+  const sb = tbodySbEl.value;
+  if (!sb || !tableSbMetrics()) return;
+  sb.classList.add('on');
   window.clearTimeout(sbIdleTimer);
   sbIdleTimer = window.setTimeout(() => {
-    if (!sbDragging) tableSb.value = { ...tableSb.value, on: false };
+    if (!sbDragging) tbodySbEl.value?.classList.remove('on');
   }, 900);
 }
 function startSbDrag(event: PointerEvent): void {
   const el = tbodyEl.value;
   if (!el) return;
   sbDragging = true;
-  tableSb.value = { ...tableSb.value, on: true, dragging: true };
+  tbodySbEl.value?.classList.add('on', 'dragging');
   (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
   sbDragStart = { y: event.clientY, top: el.scrollTop };
   event.preventDefault();
@@ -1416,7 +1501,7 @@ function onSbDrag(event: PointerEvent): void {
 function endSbDrag(): void {
   if (!sbDragging) return;
   sbDragging = false;
-  tableSb.value = { ...tableSb.value, dragging: false };
+  tbodySbEl.value?.classList.remove('dragging');
   pokeTableSb();
 }
 // 行数一变长度就得重算；窗口 / 面板 / 缩放引起的高度变化交给 ResizeObserver（见 onMounted）
@@ -1483,6 +1568,8 @@ const updateNote = ref<string | null>(null);
  */
 const pendingRecheck = new Set<string>();
 let updateTimer: number | undefined;
+let rulesAutoTimer: number | undefined;
+let rulesAutoInterval: number | undefined;
 const updateMap = computed(() => new Map(updateRows.value.map((row) => [row.folder, row])));
 const pendingUpdateCount = computed(() => updateRows.value.filter((row) => row.kind === 'update').length);
 /**
@@ -1517,6 +1604,19 @@ function recordVersionOf(folder: string): string | null {
   if (!row?.version) return null;
   const mod = mods.value.find((item) => item.folder === folder);
   return mod && mod.version === row.version ? null : row.version;
+}
+/**
+ * 「为什么查不出结论」那句话。
+ *
+ * 主进程只给原因码（core 不认语言），句子在这里按当前语言拼，
+ * 这样英文界面不会冒出半句中文。
+ */
+function updateNoteOf(folder: string): string {
+  const row = updateOf(folder);
+  if (!row) return t('installed.detail.unknownState');
+  if (row.noteCode === 'missingOnNexus') return t('installed.updateNote.missingOnNexus');
+  if (row.noteCode === 'noLocalVersion') return t('installed.updateNote.noLocalVersion', { v: row.latest ?? '—' });
+  return t('installed.detail.unknownState');
 }
 /** 检查完多久了，界面上给个相对时间，避免用户以为是刚才的结果 */
 const updateAgo = computed(() => {
@@ -1640,6 +1740,49 @@ async function checkUpdates(silent = false, folders?: string[]): Promise<void> {
   }
 }
 /**
+ * 把上次全量检查的结果铺回来（issue #2 第 3 条）。
+ *
+ * 以前「未关联」「可更新」只活在内存里：关掉再开全是 0，必须手点一次检查才回来，
+ * 而启动自动检查默认是关的（一次检查按模组数烧配额）。这两样都是已经算过的结论，
+ * 主进程落了一份快照在 userData/update-cache.json，这里启动就读回来。
+ *
+ * 只铺一次：已经有实时结果时不要用旧快照盖掉新结论。
+ */
+async function hydrateUpdateCache(): Promise<void> {
+  if (updateRows.value.length > 0 || updateBusy.value) return;
+  try {
+    const result = await window.api.readUpdateCache();
+    if (!result.ok || !result.cache) return;
+    // 读快照是异步的，等它回来时可能已经手点过检查了，再确认一次别把新结果顶掉
+    if (updateRows.value.length > 0 || updateBusy.value) return;
+    updateRows.value = sortUpdateRows(result.cache.rows);
+    /**
+     * 未关联名单如果本地已经算出来了（refreshLocalUnlinked），就留着本地那份：
+     * 它跟当前磁盘一致，而快照可能记着已经卸载掉的目录。
+     */
+    if (unlinkedFolders.value.size === 0) {
+      unlinkedFolders.value = new Set(result.cache.skippedFolders.map((folder) => folder.toLowerCase()));
+    }
+    updateCheckedAt.value = result.cache.checkedAt;
+    updateNote.value = result.cache.message;
+  } catch {
+    // 读不出来当没缓存，不影响其它功能
+  }
+}
+/**
+ * 「哪些模组没关联 N 网」纯本地就能算：扫完盘问一次主进程，未关联标记和筛选计数立刻有数，
+ * 不必等联网检查、也不必等用户手点（issue #2 第 3 条）。判定规则与检查更新完全一致。
+ */
+async function refreshLocalUnlinked(): Promise<void> {
+  try {
+    const result = await window.api.localUpdateScan();
+    if (!result.ok) return;
+    unlinkedFolders.value = new Set(result.unlinked.map((folder) => folder.toLowerCase()));
+  } catch {
+    // 算不出来保持现状
+  }
+}
+/**
  * 只查勾选的这几个（批量条上的入口）。
  *
  * 和工具栏那个「检查更新」不是同一件事：那个永远查全部，这个永远查选中，
@@ -1737,13 +1880,14 @@ async function openTrash(): Promise<void> {
   const result = await window.api.trashOpen();
   if (!result.ok) notify(result.message ?? '打不开目录', 'err');
 }
-/** 回收站目录名的 mtime 就是挪进来的时间，按本地时区显示到分钟 */
-function trashTime(at: number): string {
+/** 回收站目录名的 mtime 就是挪进来的时间；规则包时间也共用这套本地时区格式，显示到分钟 */
+function fmtDateTime(at: number): string {
   if (!at) return '—';
   const d = new Date(at);
   const pad = (n: number): string => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+const trashTime = fmtDateTime;
 // 进设置页才读回收站：卸载 / 覆盖安装会让内容变，但用户不在这一页时没必要盯着
 watch(view, (value) => {
   if (value === 'settings') void loadTrash();
@@ -1806,8 +1950,14 @@ const rulesPack = ref<RulesStatus>({
   importedAt: 0,
   source: '',
   counts: { obsolete: 0, mandatory: 0, orderRules: 0, conflicts: 0, dependencies: 0 },
+  lastCheckedAt: 0,
+  latestVersion: '',
+  updateAvailable: false,
 });
 const rulesPackBusy = ref(false);
+const rulesCheckBusy = ref(false);
+/** 规则包导入 / 移除 / 检查更新任意一个在跑：相关按钮统一禁用，避免互相踩 */
+const rulesPackAnyBusy = computed(() => rulesPackBusy.value || rulesCheckBusy.value);
 /** 规则包是否真的在用：决定诊断页那一组显示检查结果还是显示导入入口 */
 const rulesReady = computed(() => Boolean(rules.value?.rulesLoaded));
 /** 规则检查的问题条数：冲突 + 过时 + 缺必装 + 必装没排前面 */
@@ -1816,6 +1966,18 @@ const ruleIssueCount = computed(() => {
   if (!r) return 0;
   return (r.conflicts?.length ?? 0) + (r.obsolete?.length ?? 0) + (r.missingRequired?.length ?? 0) + (r.mandatoryNotFirst?.length ?? 0);
 });
+/** 加载顺序页右栏的社区规则摘要：和诊断页底部那一块同一套数据，只列非零项 */
+const ruleBreakdownText = computed(() => {
+  const r = rules.value;
+  if (!r) return '';
+  const parts: string[] = [];
+  if (r.conflicts?.length) parts.push(t('order.sideRulesConflicts', { n: r.conflicts.length }));
+  if (r.obsolete?.length) parts.push(t('order.sideRulesObsolete', { n: r.obsolete.length }));
+  if (r.missingRequired?.length) parts.push(t('order.sideRulesMissing', { n: r.missingRequired.length }));
+  if (r.mandatoryNotFirst?.length) parts.push(t('order.sideRulesMandatory', { n: r.mandatoryNotFirst.length }));
+  return parts.join(' · ');
+});
+const ruleHasConflict = computed(() => (rules.value?.conflicts?.length ?? 0) > 0);
 /** 去 N 网搜某个缺失的依赖名 */
 async function openDepSearch(name: string): Promise<void> {
   const result = await window.api.nexusSearchPage(name);
@@ -1925,7 +2087,7 @@ async function loadRulesPack(): Promise<void> {
  * （选错了主进程会回一句「里面没有排序规则」）。
  */
 async function importRulesPack(file?: string): Promise<void> {
-  if (rulesPackBusy.value) return;
+  if (rulesPackAnyBusy.value) return;
   rulesPackBusy.value = true;
   try {
     const result = await window.api.rulesImport(file);
@@ -1948,18 +2110,52 @@ async function importRulesPack(file?: string): Promise<void> {
     rulesPackBusy.value = false;
   }
 }
+/** 从上游拉取最新规则包；auto=true 时受主进程的自动开关 + 24h / 游戏更新节流控制 */
+async function checkRulesUpdate(auto = false): Promise<void> {
+  if (rulesPackAnyBusy.value) return;
+  rulesCheckBusy.value = true;
+  try {
+    const result = await window.api.rulesCheckUpdate({ auto });
+    if (result?.status?.ok) rulesPack.value = result.status;
+    if (result.skipped) return;
+    if (!result.ok) {
+      if (!auto) notify(`检查规则包更新失败：${result.message ?? '未知原因'}`, 'err');
+      return;
+    }
+    if (result.updated) {
+      await loadRules();
+      if (view.value === 'diag') void runDiagnose();
+      notify(
+        auto
+          ? `规则包已自动更新到 v${result.status.version}`
+          : `规则包已更新到 v${result.status.version}`,
+        'ok',
+        4800,
+      );
+    } else if (!auto) {
+      notify(`规则包已是最新版本 v${result.status.version}`, 'ok', 3200);
+    }
+  } catch (err) {
+    if (!auto) notify(`检查规则包更新失败：${(err as Error).message}`, 'err');
+  } finally {
+    rulesCheckBusy.value = false;
+  }
+}
 async function clearRulesPack(): Promise<void> {
-  if (rulesPackBusy.value) return;
+  if (rulesPackAnyBusy.value) return;
   rulesPackBusy.value = true;
   try {
     await window.api.rulesClear();
     rulesPack.value = {
+      ...rulesPack.value,
       ok: true,
       imported: false,
       version: '',
       importedAt: 0,
       source: '',
       counts: { obsolete: 0, mandatory: 0, orderRules: 0, conflicts: 0, dependencies: 0 },
+      latestVersion: '',
+      updateAvailable: false,
     };
     notify('规则包已移除，社区规则检查与依赖提示不再显示');
     await loadRules();
@@ -1967,21 +2163,39 @@ async function clearRulesPack(): Promise<void> {
     rulesPackBusy.value = false;
   }
 }
-/** 去上游页面自己拿那份 JSON（程序不代为下载、不代为分发） */
-/** 「去下载」：把上游文件页交给浏览器，用户点页面上的 Download raw file 拿 JSON 再导入 */
+/** 规则纠错摘要：只带当前规则检查出来的问题，不把完整模组列表发出去 */
+function ruleFeedbackSummary(): string {
+  const r = rules.value;
+  if (!r || !r.rulesLoaded) return '';
+  const lines: string[] = [];
+  if (r.obsolete?.length) lines.push(`过时：${r.obsolete.join(', ')}`);
+  if (r.conflicts?.length) lines.push(`冲突：${r.conflicts.map((p) => `${p.a} <-> ${p.b}`).join('; ')}`);
+  if (r.missingRequired?.length) {
+    lines.push(`缺前置：${r.missingRequired.map((m) => `${m.required} <- ${m.usedBy.join('/')}`).join('; ')}`);
+  }
+  if (r.mandatoryNotFirst?.length) lines.push(`必装未排前：${r.mandatoryNotFirst.join(', ')}`);
+  if (lines.length === 0) lines.push('当前规则检查没有报错。');
+  return lines.join('\n');
+}
+async function submitRuleCorrection(): Promise<void> {
+  const result = await window.api.rulesOpenFeedback({
+    summary: ruleFeedbackSummary(),
+    lang: zhUi.value ? 'zh' : 'en',
+  });
+  if (!result.ok) notify(result.message ?? '打开纠错页面失败', 'err');
+}
+/** 「查看上游来源」：把上游规则表页面交给浏览器，方便核对来源与许可证 */
 async function openSourcePage(kind: 'rules' | 'modDb'): Promise<void> {
   const result = await window.api.openDataSource(kind);
   if (!result.ok) {
-    notify(result.message ?? '打开下载页失败', 'err');
+    notify(result.message ?? '打开上游页面失败', 'err');
     return;
   }
-  notify(
-    kind === 'rules'
-      ? '已在浏览器打开规则表下载页：点右上角「Download raw file」保存 JSON，再回来导入'
-      : '已在浏览器打开中文名库下载页：点右上角「Download raw file」保存 JSON，再回来导入',
-    'ok',
-    5600,
-  );
+  if (kind === 'modDb') {
+    notify('已在浏览器打开中文名库下载页：点右上角「Download raw file」保存 JSON，再回来导入', 'ok', 5600);
+    return;
+  }
+  notify('已在浏览器打开上游规则表页面（GPL-3.0）', 'ok', 3600);
 }
 const openRulesPackFolder = (): Promise<void> => openSourcePage('rules');
 const openModDbSource = (): Promise<void> => openSourcePage('modDb');
@@ -2013,8 +2227,10 @@ async function disableObsolete(): Promise<void> {
       notify(result.message ?? '禁用失败', 'err');
       return;
     }
-    notify(`已禁用 ${list.length} 个过时模组（文件还在，随时能开回来）`);
+    // refresh() 里重新加载规则是异步的，这里再等一次，保证提示消失后再弹成功通知
     await refresh();
+    await loadRules();
+    notify(`已禁用 ${list.length} 个过时模组（文件还在，随时能开回来）`);
   } finally {
     rulesBusy.value = false;
   }
@@ -2257,6 +2473,7 @@ function setTabFromGoto(key?: string): SetTabKey | null {
 const SET_GOTO_ANCHOR: Record<string, string> = {
   gotoRulesPack: 'rulesPack',
   gotoKey: 'nexusAccount',
+  gotoRules: 'rules',
 };
 /** 正在闪烁的设置块（data-goto 名）；空串表示没在闪 */
 const flashSettingBlock = ref('');
@@ -2271,6 +2488,20 @@ function flashSetting(name: string): void {
       flashSettingBlock.value = '';
     }, 2700);
   });
+}
+/** 定位到诊断页底部的「社区规则检查」区块：滚到顶部并闪一圈描边 */
+async function focusRulesBlock(): Promise<void> {
+  if (!rules.value) await loadRules();
+  scrollIntoViewSoon('[data-goto="rules"]', 'start');
+  flashSetting('rules');
+}
+/** 从加载顺序页右栏跳到诊断页的社区规则明细（先等诊断结果渲染完，免得落点漂移） */
+async function gotoRulesSection(): Promise<void> {
+  view.value = 'diag';
+  void refreshLogs();
+  startLogTimer();
+  await runDiagnose();
+  await focusRulesBlock();
 }
 async function runDiagnoseAction(item: DiagnoseItem): Promise<void> {
   const action = item.action;
@@ -2287,8 +2518,11 @@ async function runDiagnoseAction(item: DiagnoseItem): Promise<void> {
     view.value = action.view;
     const anchor = action.key ? SET_GOTO_ANCHOR[action.key] : undefined;
     if (anchor) {
-      scrollIntoViewSoon(`[data-goto="${anchor}"]`);
-      flashSetting(anchor);
+      if (action.key === 'gotoRules') await focusRulesBlock();
+      else {
+        scrollIntoViewSoon(`[data-goto="${anchor}"]`);
+        flashSetting(anchor);
+      }
     }
     return;
   }
@@ -2487,6 +2721,21 @@ async function refresh() {
       const kept = [...unlinkedFolders.value].filter((folder) => alive.has(folder));
       if (kept.length !== unlinkedFolders.value.size) unlinkedFolders.value = new Set(kept);
     }
+    /**
+     * 更新结论同样按磁盘事实裁一遍：卸载掉、换了目录的模组不能继续算进「可更新」数量。
+     * 缓存快照是上次检查那一刻的，中间用户可能已经删过东西。
+     */
+    if (updateRows.value.length > 0) {
+      const alive = new Set(mods.value.map((m) => m.folder.toLowerCase()));
+      const keptRows = updateRows.value.filter((row) => alive.has(row.folder.toLowerCase()));
+      if (keptRows.length !== updateRows.value.length) updateRows.value = keptRows;
+    }
+    /**
+     * 「未关联」是纯本地判断（有没有编号，与方法无关）：扫完盘就问一次主进程，
+     * 首启、重装、换目录之后都不用等用户手点检查，标记和筛选计数立刻有数。
+     * 不等待：它只影响两个标记，不该拖慢列表显示。
+     */
+    void refreshLocalUnlinked();
     // 依赖检查按用户要求整块去掉：作者在 .mod 里写的 require / load_after 用的是
     // AML 的内部模块名（改装工具、多键绑定…），和 mods/ 下的目录名对不上，
     // 40 个模组能刷出十几条「依赖 X，但它没有安装」的假警报，看一屏全红反而没人修。
@@ -2633,7 +2882,7 @@ async function setModsEnabled(next: boolean): Promise<void> {
   }
 }
 async function launchGame(): Promise<void> {
-  if (launchBusy.value) return;
+  if (launchBusy.value || skipLauncherBusy.value) return;
   launchBusy.value = true;
   try {
     const result = await window.api.launchGame();
@@ -4392,6 +4641,26 @@ watch(
 );
 const nameQueue: string[] = [];
 const nameQueued = new Set<string>();
+/**
+ * 译名写入的缓冲：离线引擎一条条回来时先攒着，每 120ms 合并写一次。
+ * 每来一条就换一次 nameZh 对象引用，会让名字查表整个重算、110 行的列表整页重渲染一遍，
+ * 翻译队列一长就会一顿一顿的。
+ */
+let namePending: Record<string, string> = {};
+let nameFlushTimer: ReturnType<typeof setTimeout> | undefined;
+function flushNameZh(): void {
+  if (nameFlushTimer) {
+    clearTimeout(nameFlushTimer);
+    nameFlushTimer = undefined;
+  }
+  if (Object.keys(namePending).length === 0) return;
+  nameZh.value = { ...nameZh.value, ...namePending };
+  namePending = {};
+}
+function stageNameZh(text: string, zh: string): void {
+  namePending[text] = zh;
+  if (!nameFlushTimer) nameFlushTimer = setTimeout(flushNameZh, 120);
+}
 /** 本次运行里翻译失败过的名字：不再重试，免得每次重新扫描都白花额度 */
 const nameFailed = new Set<string>();
 let namePumping = false;
@@ -4451,36 +4720,44 @@ async function clearModDb(): Promise<void> {
     modDbBusy.value = false;
   }
 }
-/** 库里有没有这个模组的中文名；命中就直接用，不花翻译额度 */
-function dbNameOf(name: string): string {
-  const key = (name ?? '').trim().toLowerCase();
-  if (!key) return '';
-  const index = dbNameIndex.value;
-  const direct = index.byFolder.get(key) ?? index.byName.get(key);
-  if (direct) return direct;
-  // 目录名与展示名对不上时按已安装列表再兜一次
-  const mod = mods.value.find((m) => m.folder.toLowerCase() === key || (m.name ?? '').toLowerCase() === key);
-  if (mod) return index.byFolder.get(mod.folder.toLowerCase()) ?? index.byName.get((mod.name ?? '').toLowerCase()) ?? '';
-  return '';
-}
+/**
+ * 名字 → 中文名的查表（建一次，模板里 O(1) 直接取）。
+ *
+ * 以前 zhNameOf 每次调用都要：db 两张表各查一次 → 没命中再 mods.find 线性扫一遍 →
+ * 再 mods.find 一遍。110 行的表格渲染一次要跑几百次这种查找，是列表卡顿的大头之一。
+ * 优先级和原来一致：官方数据库 > 翻译缓存；顺序文件里的目录名与扫盘拿到的展示名在建表时互通。
+ */
+const zhNameMap = computed<Map<string, string>>(() => {
+  const map = new Map<string, string>();
+  // 英文界面一律用作者原名：库里存的中文名也是「翻译」，不该冒出来
+  if (!zhUi.value) return map;
+  if (namesOn.value) {
+    for (const [key, value] of Object.entries(nameZh.value)) {
+      if (value) map.set(key, value);
+    }
+    // 顺序文件、依赖声明里写的是目录名（SoloPlay），扫盘拿到的是展示名（Solo Play），互相兜一下
+    for (const mod of mods.value) {
+      if (!mod.folder || !mod.name || mod.folder === mod.name) continue;
+      const zh = map.get(mod.name) ?? map.get(mod.folder);
+      if (!zh) continue;
+      if (!map.has(mod.name)) map.set(mod.name, zh);
+      if (!map.has(mod.folder)) map.set(mod.folder, zh);
+    }
+  }
+  // 数据库里的官方中文名优先级最高（两张表的键本来就在 dbNameIndex 里转了小写）
+  const db = dbNameIndex.value;
+  for (const [key, value] of db.byFolder) if (value) map.set(key, value);
+  for (const [key, value] of db.byName) if (value) map.set(key, value);
+  return map;
+});
 /** 取某个名字的译名，没有就返回空串（模板里 v-if 直接用） */
 function zhNameOf(name: string | null | undefined): string {
-  // 英文界面一律用作者原名：库里存的中文名也是「翻译」，不该冒出来
   if (!zhUi.value) return '';
   const key = (name ?? '').trim();
   if (!key) return '';
-  // 库里的官方中文名与翻译开关无关：它是本地数据，随时都该显示
-  const fromDb = dbNameOf(key);
-  if (fromDb) return fromDb;
-  // 开关关掉就真的回英文：本地缓存里还留着译文，不能让它继续顶上去
-  if (!namesOn.value) return '';
-  const direct = nameZh.value[key];
-  if (direct) return direct;
-  // 顺序文件、依赖声明里写的是目录名（SoloPlay），扫盘拿到的是作者给的展示名（Solo Play），
-  // 两者对不上时按目录名再找一次，否则这类模组在别的页面还是英文
-  const byFolder = mods.value.find((mod) => mod.folder === key);
-  if (byFolder && byFolder.name && byFolder.name !== key) return nameZh.value[byFolder.name] ?? '';
-  return '';
+  const map = zhNameMap.value;
+  // 数据库键是小写，再兜一次小写查询
+  return map.get(key) ?? map.get(key.toLowerCase()) ?? '';
 }
 /**
  * 列表、详情、右键菜单上给用户看的那行名字：
@@ -4514,15 +4791,14 @@ function logLineText(text: string): string {
   return tLog(text, locale.value);
 }
 /**
- * 问题描述是主进程按模组标识符拼出来的（「MultiBind 需要 FilterTrash，但 mods 里没有这个目录」），
- * 已翻过的名字在这里替换成中文。按长度从长到短替换，避免 base 先把 ModBase 拆坏；
- * 用 \b 卡边界，防止短名字命中别的单词内部。
+ * 问题描述的替换表：译名按长度降序、把正则一次编译好，换语言或收到新译名才重建。
+ * 以前每调一次 zhText 都要把 1300 多条译名重新 entries + filter + sort 一遍，
+ * 顺序页一屏几十条问题一渲染就是几十次这种排序。
  */
-function zhText(text: string): string {
-  if (!text) return text;
-  const pairs = Object.entries(nameZh.value)
-    .filter(([en]) => en.length >= 3)
-    .sort((a, b) => b[0].length - a[0].length);
+const zhTextPairs = computed<{ en: string; zh: string; re: RegExp }[]>(() => {
+  if (!zhUi.value) return [];
+  const pairs: [string, string][] = [];
+  for (const [en, zh] of Object.entries(nameZh.value)) if (en.length >= 3) pairs.push([en, zh]);
   // 目录名和展示名不一致时（SoloPlay / Solo Play），消息里出现的往往是目录名，也给它一条
   for (const mod of mods.value) {
     const zh = nameZh.value[mod.name ?? ''];
@@ -4530,11 +4806,21 @@ function zhText(text: string): string {
       pairs.push([mod.folder, zh]);
     }
   }
+  pairs.sort((a, b) => b[0].length - a[0].length);
+  return pairs.map(([en, zh]) => ({
+    en,
+    zh,
+    re: new RegExp(`\\b${en.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g'),
+  }));
+});
+function zhText(text: string): string {
+  if (!text) return text;
+  // 英文界面不替换：这里的译文只对中文界面有意义，硬替换会让英文界面冒出「动画事件 is on disk…」
+  if (!zhUi.value) return text;
   let out = text;
-  for (const [en, zh] of pairs) {
-    if (!out.includes(en)) continue;
-    const safe = en.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    out = out.replace(new RegExp(`\\b${safe}\\b`, 'g'), zh);
+  for (const pair of zhTextPairs.value) {
+    if (!out.includes(pair.en)) continue;
+    out = out.replace(pair.re, pair.zh);
   }
   return out;
 }
@@ -4587,7 +4873,7 @@ async function pumpModNames(): Promise<void> {
         // 这里直接给定译文，也不花额度。
         const given = glossaryName(text);
         if (given) {
-          nameZh.value = { ...nameZh.value, [text]: given };
+          stageNameZh(text, given);
           okCount++;
         } else {
           // 发出去的是拆词后的文本：kill_tracker → kill tracker，否则接口原样返回、白花一次额度
@@ -4596,8 +4882,7 @@ async function pumpModNames(): Promise<void> {
           if (result.ok) {
             const zh = tidyNameTranslation(query, result.translation);
             if (zh) {
-              // 换引用赋值：Vue 3 只认对象引用变化
-              nameZh.value = { ...nameZh.value, [text]: zh };
+              stageNameZh(text, zh);
               okCount++;
             } else {
               // 译文质量不合格（原样返回 / 没有汉字 / 变成一句话），当失败处理，别挂一句离谱的中文
@@ -4618,6 +4903,8 @@ async function pumpModNames(): Promise<void> {
       await new Promise((resolve) => setTimeout(resolve, 30));
     }
   } finally {
+    // 这一趟攒下的译名一次写进去，再收尾
+    flushNameZh();
     namePumping = false;
     nameQueued.clear();
   }
@@ -4848,22 +5135,241 @@ async function loadModLinks(): Promise<void> {
  * 多条留空。这里负责两件事：把结果刷到界面上、用一句人话说清「补了几个 / 几个等你挑」。
  */
 const autoLinkBusy = ref(false);
+/**
+ * 「搜到多条结果」的完整清单（issue #2 第 1 条）。
+ *
+ * 以前只提示一个数量，用户得翻遍列表找是哪几个目录。现在提示里点名前三个，
+ * 手动补全后还弹一份完整清单，每行带「去挑」直接打开那一行的关联弹窗。
+ * 多条结果不自动关联的规则不变 —— 这里只是把「哪些」告诉用户。
+ */
+const ambiguousList = ref<PendingPick[]>([]);
+const ambiguousOpen = ref(false);
+/**
+ * 「去挑」当前在挑哪一行；null = 正在看清单本身。
+ *
+ * 以前点「去挑」会把清单关掉、另开一个只能填地址的空弹窗，挑完回不来，
+ * 用户没法接着挑下一行。现在两件事在同一个弹窗里切换：清单 ⇄ 候选，
+ * 挑完自动回到清单并划掉这一行，取消/关闭也只是回到清单。
+ */
+const pickFor = ref<PendingPick | null>(null);
+const pickItems = ref<LinkCandidate[]>([]);
+const pickBusy = ref(false);
+const pickSaving = ref(false);
+const pickError = ref('');
+const pickKeyword = ref('');
+const pickTotal = ref(0);
+/** 正在写入哪一条候选：点下后那一行显示「关联中…」，避免连点两条 */
+const pickingId = ref<number | null>(null);
+/**
+ * 两个弹窗步骤的展示行：一次算好，模板不直接调 zhNameOf / 现拼字符串。
+ * 清单行只带序号、译名、目录路径、命中数 —— 还没确定是哪个 N 网模组，不摆任何封面；
+ * 候选行带 #编号、作者·版本·下载量（千分位）、占用提示，图标来自候选自身搜索数据。
+ */
+const pendingPickRows = computed(() =>
+  ambiguousList.value.map((item, i) => {
+    const zh = zhNameOf(item.folder);
+    return {
+      folder: item.folder,
+      total: item.total,
+      idx: String(i + 1).padStart(2, '0'),
+      label: zh || item.folder,
+      isTranslated: Boolean(zh),
+      path: `mods/${item.folder}`,
+    };
+  }),
+);
+const pickRows = computed(() =>
+  pickItems.value.map((cand) => {
+    const zh = zhNameOf(cand.name);
+    // 译名和原名不一样才需要两行都摆出来；没翻译或本来就一样就只显示一行
+    const translated = Boolean(zh) && zh !== cand.name;
+    return {
+      cand,
+      id: cand.modId,
+      label: zh || cand.name,
+      original: translated ? cand.name : '',
+      nameTip: translated ? t('browse.originalName', { name: cand.name }) : undefined,
+      // N 网搜索结果自带封面地址（不需要再发请求）；加载失败记进 brokenCovers 退回占位图标
+      icon: cand.pictureUrl && !brokenCovers.value.has(cand.modId) ? cand.pictureUrl : '',
+      author: cand.author || '—',
+      version: cand.version || '—',
+      downloads: Number(cand.downloads || 0).toLocaleString(),
+      usedBy: cand.usedBy,
+    };
+  }),
+);
+
+/**
+ * 搜候选失败时给用户看的那句话。
+ *
+ * 主进程只回原因码，句子在这里按当前语言拼 —— 否则英文界面会冒出中文报错。
+ * 认不出的码就把主进程的原文兜上，至少不会什么都不显示。
+ */
+function pickErrorText(code: string | undefined, message: string | undefined, folder: string): string {
+  switch (code) {
+    case 'badFolder':
+      return t('installed.pickErr.badFolder');
+    case 'noGamePath':
+      return t('installed.pickErr.noGamePath');
+    case 'noApiKey':
+      return t('installed.pickErr.noApiKey');
+    case 'modNotFound':
+      return t('installed.pickErr.modNotFound', { folder });
+    case 'noKeyword':
+      return t('installed.pickErr.noKeyword');
+    case 'nexusError':
+      return t('installed.pickErr.nexusError');
+    default:
+      return message || t('installed.pickEmpty', { keyword: folder });
+  }
+}
+
+/** 打开某一行的候选：真去 N 网搜一遍，把结果列出来让人点 */
+async function openPick(item: PendingPick): Promise<void> {
+  pickFor.value = item;
+  pickItems.value = [];
+  pickError.value = '';
+  pickKeyword.value = '';
+  pickTotal.value = 0;
+  pickingId.value = null;
+  pickBusy.value = true;
+  try {
+    const result = await window.api.linkCandidates(item.folder);
+    if (!result.ok) {
+      pickError.value = pickErrorText(result.code, result.message, item.folder);
+      return;
+    }
+    pickItems.value = result.items;
+    pickKeyword.value = result.keyword;
+    pickTotal.value = result.total || result.items.length;
+    if (result.items.length === 0) pickError.value = t('installed.pickEmpty', { keyword: result.keyword });
+    // 中文界面下候选名也走译名：N 网条目名多半是英文，光看英文很难和列表对上
+    if (zhUi.value) {
+      for (const cand of result.items) enqueueName(cand.name);
+      void pumpModNames();
+    }
+  } catch (err) {
+    pickError.value = (err as Error).message;
+  } finally {
+    pickBusy.value = false;
+  }
+}
+
+/** 从候选退回清单（不动清单内容，只是切界面） */
+function backToPickList(): void {
+  pickFor.value = null;
+  pickItems.value = [];
+  pickError.value = '';
+  pickKeyword.value = '';
+  pickTotal.value = 0;
+  pickingId.value = null;
+}
+
+/** 这一行定了，从清单里划掉；最后一行划掉就关弹窗 */
+function dropAmbiguous(folder: string): void {
+  ambiguousList.value = ambiguousList.value.filter((item) => item.folder !== folder);
+  if (ambiguousList.value.length === 0) {
+    ambiguousOpen.value = false;
+    notify(t('installed.pickAllDone'));
+  }
+}
+
+/** 点了某一条候选：写进 mod-links.json，然后回清单继续挑下一行 */
+async function chooseCandidate(cand: LinkCandidate): Promise<void> {
+  const target = pickFor.value;
+  if (!target || pickSaving.value) return;
+  pickSaving.value = true;
+  pickingId.value = cand.modId;
+  pickError.value = '';
+  try {
+    // 候选就来自刚才这次 N 网搜索，名字/作者/简介/版本/封面都齐了；
+    // 把这条数据一并交给主进程当详情与封面缓存，点「关联」后刷新不必再按编号重查接口
+    const seed: LinkCandidateSeed = {
+      modId: cand.modId,
+      name: cand.name,
+      author: cand.author,
+      summary: cand.summary,
+      version: cand.version,
+      pictureUrl: cand.pictureUrl,
+    };
+    const result = await window.api.setModLink(target.folder, String(cand.modId), seed);
+    if (!result.ok) {
+      pickError.value = result.message ?? t('installed.errSave');
+      return;
+    }
+    if (result.duplicateOf) {
+      notify(`编号 ${cand.modId} 之前绑在 ${result.duplicateOf} 上，两个目录指向同一个模组`, 'err');
+    } else {
+      notify(`已把 ${target.folder} 关联到 #${cand.modId} ${cand.name}`);
+    }
+    await loadModLinks();
+    // 编号变了，封面、更新状态、「N 网页面」按钮都要跟着走
+    await refresh();
+    backToPickList();
+    dropAmbiguous(target.folder);
+  } catch (err) {
+    pickError.value = (err as Error).message;
+  } finally {
+    pickSaving.value = false;
+    pickingId.value = null;
+  }
+}
+
+/** 候选都对不上时，直接跳到手填编号那一套（手填保存成功后同样会从清单划掉） */
+function pickManually(): void {
+  const target = pickFor.value;
+  if (!target) return;
+  const mod = mods.value.find((item) => item.folder === target.folder);
+  if (mod) openLinkEdit(mod);
+}
+
+/** 启动时读回待挑清单：上次没挑完的，重启后还能接着挑 */
+async function loadPendingPicks(): Promise<void> {
+  try {
+    const result = await window.api.pendingPicks();
+    if (!result.ok || result.items.length === 0) return;
+    // 以界面上已有的为准，只把文件里缺的那几条补进来，避免冲掉刚跑出来的实时结果
+    const known = new Set(ambiguousList.value.map((item) => item.folder));
+    const extra = result.items.filter((item) => !known.has(item.folder));
+    if (extra.length === 0) return;
+    ambiguousList.value = [...ambiguousList.value, ...extra].sort((a, b) => b.total - a.total);
+    // 从磁盘读回来的清单同样要翻译名，否则重启后这一页忽然全变英文
+    if (zhUi.value) {
+      for (const item of extra) enqueueName(item.folder);
+      void pumpModNames();
+    }
+  } catch {
+    // 读不出来就算了，不影响其它功能
+  }
+}
 function autoLinkToast(summary: AutoLinkSummary, scope: string): void {
   if (!summary.ok) {
     // 没填 API Key 这类原因只在用户主动点按钮时说，装完自动跑的那种不打扰
     if (scope === 'manual') notify(summary.message || '自动关联没能开始', 'err');
     return;
   }
+  const sep = locale.value === 'zh' ? '、' : ', ';
   if (summary.linked.length > 0) {
-    const sep = locale.value === 'zh' ? '、' : ', ';
     const names = summary.linked.slice(0, 3).map((l) => l.folder).join(sep);
     const more = summary.linked.length > 3 ? t('installed.etcShort') : '';
     notify(`已自动关联 ${summary.linked.length} 个模组的 N 网页面：${names}${more}`);
-  } else if (scope === 'manual') {
+  } else if (scope === 'manual' && summary.ambiguous.length === 0) {
+    // 有「多条结果」时下面那条提示已经把数量和人名说全了，这里再弹一遍就重复了
     notify(summary.message || '没有可自动关联的模组');
   }
-  if (summary.ambiguous.length > 0 && scope === 'manual') {
-    notify(`注意：${summary.ambiguous.length} 个模组搜到多条同名结果，已留空，可在详情里手动挑一个`, 'ok', 4500);
+  if (summary.ambiguous.length > 0) {
+    // 点名具体目录：只说「N 个模组」等于没说，用户还得逐行翻（issue #2 第 1 条）
+    const names = summary.ambiguous.slice(0, 3).map((a) => a.folder).join(sep);
+    const more = summary.ambiguous.length > 3 ? t('installed.etcN', { n: summary.ambiguous.length }) : '';
+    notify(t('installed.ambigToast', { n: summary.ambiguous.length, names, more }), 'warn', 7000);
+    ambiguousList.value = [...summary.ambiguous].sort((a, b) => b.total - a.total);
+    // 清单里显示的是译名：这些目录名可能还没翻过，顺手排进队列
+    if (zhUi.value) {
+      for (const item of summary.ambiguous) enqueueName(item.folder);
+      void pumpModNames();
+    }
+    // 只有用户主动点「补全 N 网链接」时才弹清单：装完后台跑的那次不该打断人
+    if (scope === 'manual') ambiguousOpen.value = true;
   }
 }
 async function autoFillLinks(): Promise<void> {
@@ -5090,6 +5596,10 @@ async function runExportTable(): Promise<void> {
   }
 }
 const linkEditFor = ref<string | null>(null);
+/** 链接弹窗标题下那行 mods/目录名；关窗时 linkEditFor 已清空，给出空串避免闪出 mods/null */
+const linkEditSub = computed(() => (linkEditFor.value ? `mods/${linkEditFor.value}` : ''));
+/** 这个目录当前有没有关联过编号：有才显示「解除关联」 */
+const linkEditLinked = computed(() => Boolean(linkEditFor.value && modLinks.value[linkEditFor.value]));
 const linkInput = ref('');
 const linkBusy = ref(false);
 const linkError = ref('');
@@ -5126,6 +5636,11 @@ async function saveModLink(): Promise<void> {
     await loadModLinks();
     // 重新扫盘：homepage 变了，封面、更新状态、「N 网页面」按钮才会跟着走
     await refresh();
+    // 如果这一行本来在「待挑」清单里，手填完也算挑过了
+    if (ambiguousList.value.some((item) => item.folder === folder)) {
+      if (pickFor.value?.folder === folder) backToPickList();
+      dropAmbiguous(folder);
+    }
   } finally {
     linkBusy.value = false;
   }
@@ -5396,8 +5911,13 @@ async function setUiScale(scale: number): Promise<void> {
   await setAppearance({ uiScale: scale });
   notify(`界面缩放 ${Math.round(scale * 100)}%`);
 }
-/** 自动化三个开关：自动安装 / 装完自动启用 / 启动时查更新；点一下立刻落盘，不做「保存」按钮 */
-async function setAutomation(patch: { autoInstall?: boolean; autoEnable?: boolean; checkUpdateOnStart?: boolean }) {
+/** 自动化开关：自动安装 / 装完自动启用 / 启动时查更新 / 自动检查规则包；点一下立刻落盘，不做「保存」按钮 */
+async function setAutomation(patch: {
+  autoInstall?: boolean;
+  autoEnable?: boolean;
+  checkUpdateOnStart?: boolean;
+  rulesAutoUpdate?: boolean;
+}) {
   const result = await window.api.setAutomation(patch);
   if (!result.ok || !result.settings) {
     notify('保存设置失败', 'err');
@@ -5409,6 +5929,12 @@ async function setAutomation(patch: { autoInstall?: boolean; autoEnable?: boolea
   if (patch.autoEnable !== undefined) notify(patch.autoEnable ? '已开启：装完自动启用' : '已关闭：装完只登记，不启用');
   if (patch.checkUpdateOnStart !== undefined) {
     notify(patch.checkUpdateOnStart ? '已开启：下次启动会自动查一遍更新' : '已关闭自动查更新，需要时点「检查更新」');
+  }
+  if (patch.rulesAutoUpdate !== undefined) {
+    notify(
+      patch.rulesAutoUpdate ? '已开启：自动检查规则包更新' : '已关闭自动检查规则包，需要时点「检查更新」',
+    );
+    if (patch.rulesAutoUpdate) void checkRulesUpdate(true);
   }
 }
 /** 窗口与启动：收进托盘、开机自启。开发模式下自启只是记下来，不进注册表 */
@@ -6138,12 +6664,148 @@ async function uninstall(mod: InstalledMod) {
     rowBusy.value = false;
   }
 }
+/* ---------------- 行级展示数据预计算 ----------------
+ * 已安装页以前在模板里对每一行反复调 displayNameTip / tagsOf（每行 3 次）/ flagsOf（每行 2 次，
+ * 每次都重拼整组 flag）/ updateOf（每行 6 次）/ isOverridden 等，110 行一屏就是几万次函数调用；
+ * 再加上任意一个 ref 变化都触发整页 patch（浮动滚动条以前也在响应式里），滚一下就要 60ms+。
+ * 这里一次把行上要显示的东西算好，模板只取值；配合 v-memo，选中 / 勾选只更新动到的那一两行。
+ */
+const pickedSet = computed(() => new Set(picked.value));
+interface InstalledRow {
+  mod: InstalledMod;
+  key: string;
+  name: string;
+  nameTip: string | undefined;
+  localCustom: boolean;
+  localMarkTip: string;
+  tags: string[];
+  tags3: string[];
+  tags2: string[];
+  tagsTitle: string;
+  flags: ModFlag[];
+  versionText: string;
+  versionHand: boolean;
+  versionTip: string | undefined;
+  handShort: string;
+  updateKind: 'update' | null;
+  updateLatest: string;
+  updateTip: string;
+  updateChipText: string;
+  newVer: string;
+  unlinked: boolean;
+  unlinkedTip: string;
+  unlinkedTag: string;
+  authorText: string;
+  authorTitle: string;
+  orderText: string;
+  sizeText: string;
+  cover: string | undefined;
+  pickDisabled: boolean;
+  pickTitle: string;
+  switchTitle: string;
+}
+const installedRows = computed<InstalledRow[]>(() => {
+  const list = filtered.value;
+  const rows: InstalledRow[] = new Array(list.length);
+  const newVer = t('installed.newVer');
+  for (let i = 0; i < list.length; i++) {
+    const mod = list[i];
+    const key = mod.folder;
+    const tags = tagsOf(key);
+    const update = updateOf(key);
+    const isUpdate = update?.kind === 'update';
+    const versionHand = isOverridden(mod, 'version');
+    rows[i] = {
+      mod,
+      key,
+      name: displayNameOf(mod),
+      nameTip: displayNameTip(mod),
+      localCustom: localNameCustom(mod),
+      localMarkTip: t('modals.localMarkTip', { name: mod.origin?.name || mod.name }),
+      tags,
+      tags3: tags.slice(0, 3),
+      tags2: tags.slice(0, 2),
+      tagsTitle: tags.join('、'),
+      flags: flagsOf(key),
+      versionText: mod.version ?? '—',
+      versionHand,
+      versionTip: versionHand ? t('installed.handVerTip') : undefined,
+      handShort: t('installed.handShort'),
+      updateKind: isUpdate ? 'update' : null,
+      updateLatest: update?.latest ?? '',
+      updateTip: isUpdate ? t('installed.latestIs', { v: update?.latest ?? newVer }) : '',
+      updateChipText: isUpdate ? updateChip(mod) : '',
+      newVer,
+      unlinked: isUnlinked(key),
+      unlinkedTip: t('installed.unlinkedColTip'),
+      unlinkedTag: t('installed.unlinkedTag'),
+      authorText: mod.author ?? '—',
+      authorTitle: mod.author ?? '',
+      orderText: String(mod.orderIndex ?? t('installed.unlistedShort')),
+      sizeText: fmtBytes(mod.bytes),
+      cover: covers.value[key],
+      pickDisabled: mod.orderIndex === null,
+      pickTitle: mod.orderIndex === null ? t('installed.rowNotInOrderTip') : t('installed.rowPickTip'),
+      switchTitle: mod.enabled ? t('installed.clickDisable') : t('installed.clickEnable'),
+    };
+  }
+  return rows;
+});
+/* ---------------- 顺序页行级展示数据预计算 ----------------
+ * 和已安装页同理：以前每行模板要调 3 次 issuesOfName（每次都新分配一个数组）+ zhNameOf + 现拼序号，
+ * 拖动时 dragover 每换一行落点就整页重渲染一次。这里预计算 + v-memo，
+ * 拖动只剩「离开的那行」和「进入的那行」两次最小更新。
+ */
+const orderPickedSet = computed(() => new Set(orderPicked.value));
+const dragSet = computed(() => new Set(dragNames.value));
+const flashSet = computed(() => new Set(orderFlash.value));
+interface OrderRow {
+  entry: OrderEntry;
+  key: string;
+  name: string;
+  idx: string;
+  label: string;
+  nameTip: string | undefined;
+  hasIssue: boolean;
+  issueCount: number;
+  issueTitle: string;
+  cover: string | undefined;
+  first: boolean;
+  last: boolean;
+}
+const orderRows = computed<OrderRow[]>(() => {
+  const list = orderMods.value;
+  const rows: OrderRow[] = new Array(list.length);
+  for (let i = 0; i < list.length; i++) {
+    const entry = list[i];
+    const zh = zhNameOf(entry.name);
+    const issueList = issuesOfName(entry.name);
+    rows[i] = {
+      entry,
+      key: entry.name + entry.line,
+      name: entry.name,
+      idx: String(i + 1).padStart(2, '0'),
+      label: zh || entry.name,
+      nameTip: zh ? t('installed.detail.origName', { name: entry.name }) : undefined,
+      hasIssue: issueList.length > 0,
+      issueCount: issueList.length,
+      issueTitle: issueList.map((x) => x.message).join('\n'),
+      cover: covers.value[entry.name],
+      first: i === 0,
+      last: i === list.length - 1,
+    };
+  }
+  return rows;
+});
 let offNxm: (() => void) | null = null;
 let offUpdate: (() => void) | null = null;
 let offProgress: (() => void) | null = null;
 let offAutoLinked: (() => void) | null = null;
 onMounted(async () => {
   void refresh();
+  // 上次检查的快照：先让「可更新 / 未关联」按旧结论显示，联网检查只负责覆盖（issue #2 第 3 条）
+  void hydrateUpdateCache();
+  void loadPendingPicks();
   void loadNexusStatus();
   void refreshNxm();
   void loadSources();
@@ -6183,6 +6845,14 @@ onMounted(async () => {
     if (!settings.value?.checkUpdateOnStart) return;
     if (settings.value.gamePath && nexus.value.hasKey) void checkUpdates(true);
   }, 6000);
+  // 社区规则包：启动几秒后静默检查一次（主进程按 24h / 游戏 exe 变化 / 开关决定是否真发请求），
+  // 之后每小时再问一次主进程，长时间开着程序也能在满 24h 或检测到游戏更新后自动拉新规则。
+  rulesAutoTimer = window.setTimeout(() => {
+    void checkRulesUpdate(true);
+  }, 5000);
+  rulesAutoInterval = window.setInterval(() => {
+    void checkRulesUpdate(true);
+  }, 60 * 60 * 1000);
   window.addEventListener('dragenter', onDragEnter);
   window.addEventListener('dragover', onDragOver);
   window.addEventListener('dragleave', onDragLeave);
@@ -6213,6 +6883,8 @@ onUnmounted(() => {
   offAutoLinked?.();
   stopLogTimer();
   window.clearTimeout(updateTimer);
+  window.clearTimeout(rulesAutoTimer);
+  window.clearInterval(rulesAutoInterval);
   window.removeEventListener('dragenter', onDragEnter);
   window.removeEventListener('dragover', onDragOver);
   window.removeEventListener('dragleave', onDragLeave);
@@ -6224,6 +6896,7 @@ onUnmounted(() => {
   sbResizeObserver?.disconnect();
   sbResizeObserver = null;
   window.clearTimeout(sbIdleTimer);
+  if (nameFlushTimer) clearTimeout(nameFlushTimer);
 });
 /* ---------------- 键盘快捷键 ----------------
  * 口径：
@@ -6252,10 +6925,10 @@ function gotoView(next: 'installed' | 'order' | 'browse' | 'diag' | 'translate' 
   else if (next === 'translate') void openTranslate();
   else view.value = next;
 }
-function scrollIntoViewSoon(selector: string): void {
+function scrollIntoViewSoon(selector: string, block: ScrollLogicalPosition = 'nearest'): void {
   void nextTick(() => {
     const el = document.querySelector(selector);
-    if (el instanceof HTMLElement) el.scrollIntoView({ block: 'nearest' });
+    if (el instanceof HTMLElement) el.scrollIntoView({ block });
   });
 }
 /** 已安装页：方向键挪「详情选中」的行；带 Shift 时把经过的这一段选进批量集合 */
@@ -6513,7 +7186,7 @@ function onGlobalKey(event: KeyboardEvent): void {
         @update:show="openNotices"
       >
         <template #trigger>
-          <button class="notice-btn" :class="{ hot: unreadCount > 0 }" :title="t('notice.title')">
+          <button class="notice-btn" :class="{ hot: unreadCount > 0 }" :title="t('notice.title')" :aria-label="t('notice.title')">
             <Icon name="bell" :size="14" />
             <span v-if="unreadCount > 0" class="notice-badge">{{ unreadCount > 99 ? '99+' : unreadCount }}</span>
           </button>
@@ -6568,7 +7241,7 @@ function onGlobalKey(event: KeyboardEvent): void {
             <div class="acct-id">
               <div class="acct-name">
                 {{ nexus.account?.name ?? (nexus.hasKey ? t('account.notConnected') : t('account.notConnected')) }}
-                <button v-if="nexus.hasKey" class="acct-ext" :title="t('account.openPage')" @click="openKeyPage"><Icon name="external" :size="12" /></button>
+                <button v-if="nexus.hasKey" class="acct-ext" :title="t('account.openPage')" :aria-label="t('account.openPage')" @click="openKeyPage"><Icon name="external" :size="12" /></button>
               </div>
               <div class="acct-plan" :class="{ premium: nexus.account?.isPremium }">
                 <template v-if="!nexus.hasKey">{{ t('account.noKey') }}</template>
@@ -6629,7 +7302,6 @@ function onGlobalKey(event: KeyboardEvent): void {
       <div class="rail" data-tour="rail">
         <button class="rail-item" :class="{ active: view === 'installed' }" :title="t('nav.installedTip')" @click="view = 'installed'">
           <span class="ic"><Icon name="grid" :size="18" /></span>{{ t('nav.installed') }}
-          <span v-if="pendingUpdateCount > 0" class="rail-badge">{{ pendingUpdateCount }}</span>
         </button>
         <button class="rail-item" :class="{ active: view === 'order' }" :title="t('nav.orderTip')" @click="view = 'order'">
           <span class="ic"><Icon name="order" :size="18" /></span>{{ t('nav.order') }}
@@ -6753,15 +7425,27 @@ function onGlobalKey(event: KeyboardEvent): void {
                 <div class="hint" v-else>{{ browseKeyword.trim() ? t('browse.emptyKeyword', { kw: browseKeyword.trim() }) : t('browse.emptyAll') }}</div>
               </div>
               <div v-else class="cards">
-                <div v-for="mod in browseShown" :key="mod.id" class="card" @click="openModPage(mod.id)">
+                <!-- 整张卡片不再可点（避免误触跳去 N 网）：只有封面能点开放大，跳 N 网只走右下角的按钮 -->
+                <div v-for="mod in browseShown" :key="mod.id" class="card">
                   <div class="card-cover">
-                    <img
-                      v-if="mod.pictureUrl && !brokenCovers.has(mod.id)"
-                      :src="mod.pictureUrl"
-                      alt=""
-                      loading="lazy"
-                      @error="hideCover(mod.id)"
-                    />
+                    <template v-if="mod.pictureUrl && !brokenCovers.has(mod.id)">
+                      <img
+                        :src="mod.pictureUrl"
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                        @error="hideCover(mod.id)"
+                      />
+                      <button
+                        type="button"
+                        class="card-zoom"
+                        :title="t('installed.coverZoomTip')"
+                        :aria-label="t('installed.coverZoomAria', { name: zhNameOf(mod.name) || mod.name })"
+                        @click.stop="openLightbox(mod.pictureUrl, zhNameOf(mod.name) || mod.name, $event.currentTarget)"
+                      >
+                        <span class="zoom-badge" aria-hidden="true"><Icon name="search" :size="11" /></span>
+                      </button>
+                    </template>
                     <div v-else class="card-ph"><Icon name="puzzle" :size="26" /></div>
                     <span class="card-id mono">#{{ mod.id }}</span>
                     <span v-if="modInstalled(mod)" class="card-installed">{{ t('browse.installed') }}</span>
@@ -6789,6 +7473,16 @@ function onGlobalKey(event: KeyboardEvent): void {
                         <Icon name="download" :size="13" /> {{ t('browse.downloadWord') }}
                         <Icon :name="menuMod?.id === mod.id ? 'chevron-up' : 'chevron-down'" :size="12" />
                       </AppButton>
+                      <button
+                        type="button"
+                        class="card-nexus"
+                        :title="t('browse.openNexusTip', { id: mod.id })"
+                        :aria-label="t('browse.openNexusTip', { id: mod.id })"
+                        @click.stop="openModPage(mod.id)"
+                      >
+                        <Icon name="external" :size="12" />
+                        <span class="card-nexus-label">{{ t('browse.openNexusShort') }}</span>
+                      </button>
                     </div>
                   </div>
                   <!-- 版本下拉：一个文件一行，带状态与下载按钮 -->
@@ -7097,22 +7791,32 @@ function onGlobalKey(event: KeyboardEvent): void {
             <!-- 社区规则：原「依赖」页删掉后搬过来的 —— 过时模组、互斥、必装缺、必装没前置
                  这四类都是「照着做就能修好」的，配一键按钮比纯文字有用。
                  规则数据由用户自己导入，没导入时这里给入口，不能整块消失。 -->
-            <div v-if="rules" class="diag-group">
+            <div v-if="rules" class="diag-group" data-goto="rules" :class="{ flash: flashSettingBlock === 'rules' }">
               <h4>
                 {{ t('diag.rulesTitle') }}
                 <AppBadge :tone="rulesReady && ruleIssueCount > 0 ? 'warn' : 'ok'">
                   {{ !rulesReady ? t('diag.rulesOff') : ruleIssueCount > 0 ? t('diag.rulesCount', { n: ruleIssueCount }) : t('diag.tagOk') }}
                 </AppBadge>
-                <span v-if="rulesReady" class="diag-sub">{{ t('diag.rulesVersion', { v: rules.version }) }}</span>
+                <span v-if="rulesReady" class="diag-sub">
+                  {{ t('diag.rulesVersion', { v: rules.version }) }} ·
+                  {{ rulesPack.lastCheckedAt ? t('diag.rulesCheckedAt', { when: fmtDateTime(rulesPack.lastCheckedAt) }) : t('diag.rulesNotChecked') }}
+                </span>
               </h4>
               <div v-if="!rulesReady" class="issue">
                 <div class="grow" style="min-width: 0">
                   <div>{{ t('diag.rulesMissing') }}</div>
                   <div class="dep-fix">
-                    <AppButton variant="primary" :loading="rulesPackBusy" @click="importRulesPack()">
-                      {{ t('diag.rulesImportBtn') }}
+                    <AppButton
+                      variant="primary"
+                      :loading="rulesCheckBusy"
+                      :disabled="rulesPackAnyBusy && !rulesCheckBusy"
+                      @click="checkRulesUpdate(false)"
+                    >
+                      {{ rulesCheckBusy ? t('diag.rulesChecking') : t('diag.rulesImportBtn') }}
                     </AppButton>
-                    <AppButton @click="openRulesPackFolder">{{ t('diag.rulesGetBtn') }}</AppButton>
+                    <AppButton :disabled="rulesPackAnyBusy" @click="importRulesPack()">
+                      {{ t('diag.rulesGetBtn') }}
+                    </AppButton>
                   </div>
                 </div>
               </div>
@@ -7181,6 +7885,10 @@ function onGlobalKey(event: KeyboardEvent): void {
               </div>
               <div v-if="ruleIssueCount === 0" class="issue">
                 {{ t('diag.allClear') }}
+              </div>
+              <div class="diag-rules-foot">
+                <span>{{ t('diag.rulesFeedbackHint') }}</span>
+                <button class="link-btn" @click="submitRuleCorrection">{{ t('diag.rulesFeedbackBtn') }}</button>
               </div>
               </template>
             </div>
@@ -7589,7 +8297,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               <div class="set-note">
                 {{ t('settings.rows.modDbNote') }}
               </div>
-              <div class="set-block" v-show="setHit('规则 规则包 社区 排序 冲突 依赖 导入 移除')" data-goto="rulesPack" :class="{ flash: flashSettingBlock === 'rulesPack' }">
+              <div class="set-block" v-show="setHit('规则 规则包 社区 排序 冲突 依赖 导入 移除 自动 更新 检查')" data-goto="rulesPack" :class="{ flash: flashSettingBlock === 'rulesPack' }">
                 <div class="set-row">
                   <span class="set-ic"><Icon name="puzzle" :size="16" /></span>
                   <div class="set-main">
@@ -7604,6 +8312,12 @@ function onGlobalKey(event: KeyboardEvent): void {
                           deps: rulesPack.counts.dependencies,
                           source: rulesPack.source,
                         }) }}
+                        <div class="mono">
+                          {{ t('settings.rows.rulesPackTimes', {
+                            importedAt: fmtDateTime(rulesPack.importedAt),
+                            checkedAt: rulesPack.lastCheckedAt ? fmtDateTime(rulesPack.lastCheckedAt) : t('settings.rows.rulesPackNeverChecked'),
+                          }) }}
+                        </div>
                       </template>
                       <template v-else>
                         {{ t('settings.rows.rulesPackEmpty') }}
@@ -7611,21 +8325,47 @@ function onGlobalKey(event: KeyboardEvent): void {
                     </div>
                   </div>
                   <div class="set-ctl">
-                    <AppButton variant="primary" :loading="rulesPackBusy" @click="importRulesPack()">
+                    <AppButton
+                      variant="primary"
+                      :loading="rulesCheckBusy"
+                      :disabled="rulesPackAnyBusy && !rulesCheckBusy"
+                      @click="checkRulesUpdate(false)"
+                    >
+                      {{ rulesCheckBusy
+                        ? t('settings.rows.rulesPackChecking')
+                        : rulesPack.imported
+                          ? t('settings.rows.rulesPackCheck')
+                          : t('settings.rows.rulesPackFetch') }}
+                    </AppButton>
+                    <AppButton :disabled="rulesPackAnyBusy" @click="importRulesPack()">
                       {{ rulesPack.imported ? t('settings.rows.rulesPackReimport') : t('settings.rows.rulesPackImport') }}
                     </AppButton>
-                    <AppButton :disabled="rulesPackBusy" @click="openRulesPackFolder">{{ t('settings.rows.rulesPackGet') }}</AppButton>
                     <n-popconfirm v-if="rulesPack.imported" @positive-click="clearRulesPack">
                       <template #trigger>
-                        <AppButton :disabled="rulesPackBusy">{{ t('settings.rows.rulesPackRemove') }}</AppButton>
+                        <AppButton :disabled="rulesPackAnyBusy">{{ t('settings.rows.rulesPackRemove') }}</AppButton>
                       </template>
                       {{ t('settings.rows.rulesPackRemoveConfirm') }}
                     </n-popconfirm>
                   </div>
                 </div>
+                <div class="set-row" v-show="setHit('规则 规则包 社区 自动 检查 更新 开关 定时')">
+                  <span class="set-ic"><Icon name="refresh" :size="16" /></span>
+                  <div class="set-main">
+                    <div class="set-name">{{ t('settings.rows.rulesPackAutoUpdate') }}</div>
+                    <div class="set-hint">{{ t('settings.rows.rulesPackAutoUpdateHint') }}</div>
+                  </div>
+                  <div class="set-ctl">
+                    <AppSwitch
+                      :value="Boolean(settings?.rulesAutoUpdate)"
+                      :title="settings?.rulesAutoUpdate ? t('settings.toggleOff') : t('settings.toggleOn')"
+                      @update:value="setAutomation({ rulesAutoUpdate: !settings?.rulesAutoUpdate })"
+                    />
+                  </div>
+                </div>
               </div>
               <div class="set-note">
                 {{ t('settings.rows.rulesPackNote') }}
+                <button class="link-btn" @click="openRulesPackFolder">{{ t('settings.rows.rulesPackSource') }}</button>
               </div>
             <div class="set-group" v-show="setHit('nexus 账号 配额 会员 密钥 每小时 每天')">{{ t('settings.group.nexus') }}</div>
               <div class="set-block" v-show="setHit('nexus 账号 配额 会员 密钥 每小时 每天')" data-goto="nexusAccount" :class="{ flash: flashSettingBlock === 'nexusAccount' }">
@@ -7991,7 +8731,7 @@ function onGlobalKey(event: KeyboardEvent): void {
               </label>
               <AppButton size="md"
                 variant="primary"
-                :disabled="!settings?.gamePath || launchBusy"
+                :disabled="!settings?.gamePath || launchBusy || skipLauncherBusy"
                 :title="launchTip"
                 @click="launchGame"
               >
@@ -8054,12 +8794,22 @@ function onGlobalKey(event: KeyboardEvent): void {
               />
               <div class="view-toggle">
                 <AppTooltip :tip="t('installed.tipViewList')" placement="bottom">
-                  <AppButton :variant="viewMode === 'list' ? 'primary' : 'default'" @click="setViewMode('list')">
+                  <AppButton
+                    :variant="viewMode === 'list' ? 'primary' : 'default'"
+                    :aria-label="t('installed.tipViewList')"
+                    :aria-pressed="viewMode === 'list'"
+                    @click="setViewMode('list')"
+                  >
                     <Icon name="list" :size="14" />
                   </AppButton>
                 </AppTooltip>
                 <AppTooltip :tip="t('installed.tipViewCard')" placement="bottom">
-                  <AppButton :variant="viewMode === 'card' ? 'primary' : 'default'" @click="setViewMode('card')">
+                  <AppButton
+                    :variant="viewMode === 'card' ? 'primary' : 'default'"
+                    :aria-label="t('installed.tipViewCard')"
+                    :aria-pressed="viewMode === 'card'"
+                    @click="setViewMode('card')"
+                  >
                     <Icon name="cards" :size="14" />
                   </AppButton>
                 </AppTooltip>
@@ -8073,6 +8823,10 @@ function onGlobalKey(event: KeyboardEvent): void {
                 @click="autoFillLinks"
               >
                 <Icon name="link" :size="14" /> {{ autoLinkBusy ? t('installed.autoLinking') : t('installed.autoLink') }}
+              </AppButton>
+              <!-- 待挑清单的回头路：弹窗关掉（或重启）之后从这里再打开 -->
+              <AppButton v-if="ambiguousList.length > 0" :title="t('installed.pendingPicksTip')" @click="ambiguousOpen = true">
+                <Icon name="link" :size="14" /> {{ t('installed.pendingPicksBtn', { n: ambiguousList.length }) }}
               </AppButton>
               <!-- 导出：整合包 / 表格。有勾选就先按勾选来，没勾选是全部。
                    入口暂时藏着（EXPORT_ENABLED），等导出流程和引导做完再放开 -->
@@ -8269,97 +9023,90 @@ function onGlobalKey(event: KeyboardEvent): void {
                   @mouseenter="pokeTableSb"
                 >
                   <div
-                    v-for="mod in filtered"
-                    :key="mod.folder"
+                    v-for="row in installedRows"
+                    :key="row.key"
+                    v-memo="[row, selected === row.key, pickedSet.has(row.key), rowBusy]"
                     class="trow"
-                    :class="{ sel: selected === mod.folder, off: !mod.enabled, picked: picked.includes(mod.folder) }"
-                    @click="onRowClick(mod, $event)"
-                    @contextmenu.prevent="openCtxMenu($event, mod)"
+                    :class="{ sel: selected === row.key, off: !row.mod.enabled, picked: pickedSet.has(row.key) }"
+                    @click="onRowClick(row.mod, $event)"
+                    @contextmenu.prevent="openCtxMenu($event, row.mod)"
                   >
                     <div @click.stop>
                       <n-checkbox
                         size="small"
-                        :checked="picked.includes(mod.folder)"
-                        :disabled="mod.orderIndex === null"
-                        :title="mod.orderIndex === null ? t('installed.rowNotInOrderTip') : t('installed.rowPickTip')"
-                        @update:checked="togglePick(mod.folder)"
+                        :checked="pickedSet.has(row.key)"
+                        :disabled="row.pickDisabled"
+                        :title="row.pickTitle"
+                        @update:checked="togglePick(row.key)"
                       />
                     </div>
                     <div>
                       <AppSwitch
-                        :value="mod.enabled"
+                        :value="row.mod.enabled"
                         :loading="rowBusy"
                         :show-label="false"
-                        :title="mod.enabled ? t('installed.clickDisable') : t('installed.clickEnable')"
-                        @update:value="toggleMod(mod)"
+                        :title="row.switchTitle"
+                        @update:value="toggleMod(row.mod)"
                         @click.stop
                       />
                     </div>
                     <div class="modcell">
                       <div class="thumb">
-                        <img v-if="covers[mod.folder]" :src="covers[mod.folder]" alt="" loading="lazy" />
+                        <img v-if="row.cover" :src="row.cover" alt="" loading="lazy" />
                         <template v-else><Icon name="puzzle" :size="18" /></template>
                       </div>
                       <div style="min-width: 0">
-                        <div class="modname" :title="displayNameTip(mod)">
-                          {{ displayNameOf(mod) }}
-                          <span
-                            v-if="localNameCustom(mod)"
-                            class="mini-tag local"
-                            :title="t('modals.localMarkTip', { name: mod.origin?.name || mod.name })"
-                          >{{ t('modals.localMark') }}</span>
+                        <div class="modname" :title="row.nameTip">
+                          {{ row.name }}
+                          <span v-if="row.localCustom" class="mini-tag local" :title="row.localMarkTip">{{ t('modals.localMark') }}</span>
                         </div>
                         <div class="folder">
-                          <span class="folder-path" :title="`mods/${mod.folder}`">mods/{{ mod.folder }}</span>
-                          <span v-for="t in tagsOf(mod.folder).slice(0, 3)" :key="t" class="mini-tag">{{ t }}</span>
-                          <span v-if="tagsOf(mod.folder).length > 3" class="mini-tag more" :title="tagsOf(mod.folder).join('、')">
-                            +{{ tagsOf(mod.folder).length - 3 }}
-                          </span>
+                          <span class="folder-path" :title="`mods/${row.key}`">mods/{{ row.key }}</span>
+                          <span v-for="tag in row.tags3" :key="tag" class="mini-tag">{{ tag }}</span>
+                          <span v-if="row.tags.length > 3" class="mini-tag more" :title="row.tagsTitle">+{{ row.tags.length - 3 }}</span>
                         </div>
                       </div>
                     </div>
                     <!-- 状态标记：缺前置 / 顺序不对 / 已过时 / 有更新 / 未关联，短文字 + 颜色分档，具体原因在 tooltip 里 -->
                     <div class="col-flags">
-                      <span
-                        v-for="flag in flagsOf(mod.folder)"
-                        :key="flag.label"
-                        class="flag"
-                        :class="`tone-${flag.tone}`"
-                        :title="flag.title"
-                      >{{ flag.label }}</span>
-                      <span v-if="flagsOf(mod.folder).length === 0" class="dim">—</span>
+                      <span v-for="flag in row.flags" :key="flag.label" class="flag" :class="`tone-${flag.tone}`" :title="flag.title">{{
+                        flag.label
+                      }}</span>
+                      <span v-if="row.flags.length === 0" class="dim">—</span>
                     </div>
                     <div class="mono col-version">
-                      <span :title="isOverridden(mod, 'version') ? t('installed.handVerTip') : undefined">
-                        {{ mod.version ?? '—'
-                        }}<span v-if="isOverridden(mod, 'version')" class="hand-dot">{{ t('installed.handShort') }}</span>
+                      <span :title="row.versionTip">
+                        {{ row.versionText
+                        }}<span v-if="row.versionHand" class="hand-dot">{{ row.handShort }}</span>
                       </span>
                     </div>
                     <!-- 最新版本：只在真查到有新版时描成暖色，其余保持灰 -->
                     <div class="mono col-latest">
-                      <AppBadge tone="warn" class="upd-chip" v-if="updateOf(mod.folder)?.kind === 'update'" :title="t('installed.latestIs', { v: updateOf(mod.folder)?.latest ?? t('installed.newVer') })">
-                        {{ updateOf(mod.folder)?.latest ?? t('installed.newVer') }}
+                      <AppBadge tone="warn" class="upd-chip" v-if="row.updateKind === 'update'" :title="row.updateTip">
+                        {{ row.updateLatest || row.newVer }}
                       </AppBadge>
-                      <span v-else-if="updateOf(mod.folder)?.latest" class="dim">{{ updateOf(mod.folder)?.latest }}</span>
+                      <span v-else-if="row.updateLatest" class="dim">{{ row.updateLatest }}</span>
                       <!-- 「未关联」是查更新时被跳过的：不标出来的话它和「还没查过」一样显示「—」，用户没法定位 -->
-                      <AppBadge class="unlink-chip" v-else-if="isUnlinked(mod.folder)" :title="t('installed.unlinkedColTip')">{{ t('installed.unlinkedTag') }}</AppBadge>
+                      <AppBadge class="unlink-chip" v-else-if="row.unlinked" :title="row.unlinkedTip">{{ row.unlinkedTag }}</AppBadge>
                       <span v-else class="dim">—</span>
                     </div>
-                    <div class="dim col-author" :title="mod.author ?? ''">{{ mod.author ?? '—' }}</div>
-                    <div class="mono">{{ mod.orderIndex ?? t('installed.unlistedShort') }}</div>
-                    <div class="dim col-size">{{ fmtBytes(mod.bytes) }}</div>
+                    <div class="dim col-author" :title="row.authorTitle">{{ row.authorText }}</div>
+                    <div class="mono">{{ row.orderText }}</div>
+                    <div class="dim col-size">{{ row.sizeText }}</div>
                     <!-- 操作：只留「更新 / 编辑 / ⋯」三个，卸载、挪位置这些收进 ⋯ 或右键 -->
                     <div class="row-actions" @click.stop>
                       <AppButton
-                        v-if="updateOf(mod.folder)?.kind === 'update'"
+                        v-if="row.updateKind === 'update'"
                         variant="primary"
                         :title="t('installed.openInNexusTip')"
-                        @click="applyUpdate(mod)"
+                        @click="applyUpdate(row.mod)"
                       >
-                        更新
+                        {{ t('installed.rowUpdate') }}
                       </AppButton>
-                      <AppButton :title="t('installed.editTip')" @click="openEdit(mod)">{{ t('installed.detail.edit') }}</AppButton>
-                      <button class="row-more" :title="t('installed.moreTip')" @click="openCtxMenuAt($event, mod)"><Icon name="more" :size="14" /></button>
+                      <AppButton :title="t('installed.editTip')" @click="openEdit(row.mod)">{{ t('installed.detail.edit') }}</AppButton>
+                      <button class="row-more" :title="t('installed.moreTip')" aria-label="更多操作" @click="openCtxMenuAt($event, row.mod)">
+                        <Icon name="more" :size="14" />
+                      </button>
                     </div>
                   </div>
                   <!-- 引导演示行：列表空着的时候顶上来，让第 4 步有东西可指；纯展示不可操作 -->
@@ -8393,12 +9140,10 @@ function onGlobalKey(event: KeyboardEvent): void {
                     <div class="hint">{{ mods.length === 0 ? t('installed.noMods') : t('installed.noMatch') }}</div>
                   </div>
                 </div>
-                <!-- 自绘浮动滚动条：不占宽度，所以行底色能一直铺到右边 -->
+                <!-- 自绘浮动滚动条：不占宽度，所以行底色能一直铺到右边。位置/显隐由 syncTableSb 直接操作 DOM -->
                 <div
-                  v-show="tableSb.show"
+                  ref="tbodySbEl"
                   class="tbody-sb"
-                  :class="{ on: tableSb.on, dragging: tableSb.dragging }"
-                  :style="{ top: tableSb.top + 'px', height: tableSb.height + 'px' }"
                   @pointerdown="startSbDrag"
                   @pointermove="onSbDrag"
                   @pointerup="endSbDrag"
@@ -8407,63 +9152,53 @@ function onGlobalKey(event: KeyboardEvent): void {
               </div>
               <div v-else class="cards">
                 <div
-                  v-for="mod in filtered"
-                  :key="mod.folder"
+                  v-for="row in installedRows"
+                  :key="row.key"
+                  v-memo="[row, selected === row.key, pickedSet.has(row.key), rowBusy]"
                   class="mcard"
-                  :class="{ sel: selected === mod.folder, off: !mod.enabled, picked: picked.includes(mod.folder) }"
+                  :class="{ sel: selected === row.key, off: !row.mod.enabled, picked: pickedSet.has(row.key) }"
                   role="button"
                   tabindex="0"
-                  @click="onRowClick(mod, $event)"
-                  @keydown.enter="selected = mod.folder"
+                  @click="onRowClick(row.mod, $event)"
+                  @keydown.enter="selected = row.key"
                 >
                   <div class="mcover">
-                    <img v-if="covers[mod.folder]" :src="covers[mod.folder]" alt="" loading="lazy" />
+                    <img v-if="row.cover" :src="row.cover" alt="" loading="lazy" />
                     <span v-else class="mcover-ph"><Icon name="puzzle" :size="26" /></span>
-                    <span
-                      class="mver mono"
-                      :class="{ 'mver-hand': isOverridden(mod, 'version') }"
-                      :title="isOverridden(mod, 'version') ? t('installed.handVerTip') : undefined"
-                      >{{ mod.version ?? '—' }}</span
-                    >
-                    <AppBadge tone="warn" class="mupd" v-if="updateOf(mod.folder)?.kind === 'update'" :title="t('installed.latestIs', { v: updateOf(mod.folder)?.latest })">
-                      {{ updateChip(mod) }}
+                    <span class="mver mono" :class="{ 'mver-hand': row.versionHand }" :title="row.versionTip">{{
+                      row.versionText
+                    }}</span>
+                    <AppBadge tone="warn" class="mupd" v-if="row.updateKind === 'update'" :title="row.updateTip">
+                      {{ row.updateChipText }}
                     </AppBadge>
                     <n-checkbox
                       size="small"
                       class="mcard-pick"
-                      :checked="picked.includes(mod.folder)"
-                      :disabled="mod.orderIndex === null"
-                      :title="mod.orderIndex === null ? t('installed.rowNotInOrderTip') : t('installed.rowPickTip')"
+                      :checked="pickedSet.has(row.key)"
+                      :disabled="row.pickDisabled"
+                      :title="row.pickTitle"
                       @click.stop
-                      @update:checked="togglePick(mod.folder)"
+                      @update:checked="togglePick(row.key)"
                     />
                   </div>
                   <div class="mbody">
-                    <div class="mname" :title="displayNameTip(mod)">
-                      {{ displayNameOf(mod) }}
-                      <span
-                        v-if="localNameCustom(mod)"
-                        class="mini-tag local"
-                        :title="t('modals.localMarkTip', { name: mod.origin?.name || mod.name })"
-                      >{{ t('modals.localMark') }}</span>
+                    <div class="mname" :title="row.nameTip">
+                      {{ row.name }}
+                      <span v-if="row.localCustom" class="mini-tag local" :title="row.localMarkTip">{{ t('modals.localMark') }}</span>
                     </div>
                     <div class="mfolder">
-                      <span class="folder-path" :title="`mods/${mod.folder}`">mods/{{ mod.folder }}</span>
-                      <span v-for="t in tagsOf(mod.folder).slice(0, 2)" :key="t" class="mini-tag">{{ t }}</span>
-                      <span v-if="tagsOf(mod.folder).length > 2" class="mini-tag more" :title="tagsOf(mod.folder).join('、')">
-                        +{{ tagsOf(mod.folder).length - 2 }}
-                      </span>
+                      <span class="folder-path" :title="`mods/${row.key}`">mods/{{ row.key }}</span>
+                      <span v-for="tag in row.tags2" :key="tag" class="mini-tag">{{ tag }}</span>
+                      <span v-if="row.tags.length > 2" class="mini-tag more" :title="row.tagsTitle">+{{ row.tags.length - 2 }}</span>
                     </div>
                     <div class="mfoot">
-                      <span class="mauthor dim">{{ mod.author ?? '—' }}</span>
-                      <span v-if="isUnlinked(mod.folder)" class="mini-tag" :title="t('installed.unlinkedColTip')">{{
-                        t('installed.unlinkedTag')
-                      }}</span>
+                      <span class="mauthor dim">{{ row.authorText }}</span>
+                      <span v-if="row.unlinked" class="mini-tag" :title="row.unlinkedTip">{{ row.unlinkedTag }}</span>
                       <AppSwitch
-                        :value="mod.enabled"
+                        :value="row.mod.enabled"
                         :loading="rowBusy"
-                        :title="mod.enabled ? t('installed.clickDisable') : t('installed.clickEnable')"
-                        @update:value="toggleMod(mod)"
+                        :title="row.switchTitle"
+                        @update:value="toggleMod(row.mod)"
                         @click.stop
                       />
                     </div>
@@ -8482,7 +9217,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                         class="cover-hero"
                         :class="{ zoomable: Boolean(covers[selectedMod.folder]) }"
                         :title="covers[selectedMod.folder] ? t('installed.detail.previewTip') : undefined"
-                        @click="openLightbox(covers[selectedMod.folder])"
+                        @click="openLightbox(covers[selectedMod.folder], undefined, $event.currentTarget)"
                       >
                         <img v-if="covers[selectedMod.folder]" :src="covers[selectedMod.folder]" alt="" />
                         <span v-else class="cover-hero-empty"><Icon name="puzzle" :size="40" /></span>
@@ -8563,9 +9298,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                           {{ t('installed.detail.hasNew', { v: updateOf(selectedMod.folder)?.latest }) }}
                         </AppBadge>
                         <AppBadge tone="ok" v-else-if="updateOf(selectedMod.folder)?.kind === 'current'">{{ t('installed.detail.isLatest') }}</AppBadge>
-                        <span v-else class="dim" :title="updateOf(selectedMod.folder)?.note ?? ''">
-                          {{ updateOf(selectedMod.folder)?.note ?? t('installed.detail.unknownState') }}
-                        </span>
+                        <span v-else class="dim">{{ updateNoteOf(selectedMod.folder) }}</span>
                       </span>
                     </div>
                     <div class="kv" v-if="recordVersionOf(selectedMod.folder)">
@@ -8715,82 +9448,83 @@ function onGlobalKey(event: KeyboardEvent): void {
                   <AppButton variant="ghost" :disabled="rowBusy" @click="clearOrderPick">{{ t('installed.bulk.cancelPick') }}</AppButton>
                 </div>
                 <div
-                  v-for="(entry, i) in orderMods"
-                  :key="entry.name + entry.line"
+                  v-for="row in orderRows"
+                  :key="row.key"
+                  v-memo="[
+                    row,
+                    orderPickedSet.has(row.name),
+                    dragSet.has(row.name),
+                    dropRow === row.name ? dropSide : '',
+                    flashSet.has(row.name),
+                    rowBusy,
+                  ]"
                   class="orow"
                   :class="{
-                    off: !entry.enabled,
-                    picked: orderPicked.includes(entry.name),
-                    'has-issue': issuesOfName(entry.name).length > 0,
-                    dragging: dragNames.includes(entry.name),
-                    'drop-top': dropRow === entry.name && dropSide === 'top',
-                    'drop-bottom': dropRow === entry.name && dropSide === 'bottom',
-                    'just-moved': orderFlash.includes(entry.name),
+                    off: !row.entry.enabled,
+                    picked: orderPickedSet.has(row.name),
+                    'has-issue': row.hasIssue,
+                    dragging: dragSet.has(row.name),
+                    'drop-top': dropRow === row.name && dropSide === 'top',
+                    'drop-bottom': dropRow === row.name && dropSide === 'bottom',
+                    'just-moved': flashSet.has(row.name),
                   }"
                   draggable="true"
-                  @click="onOrderRowClick(entry, $event)"
-                  @dragstart="onOrderDragStart(entry.name, $event)"
-                  @dragover.prevent="onOrderDragOver(entry.name, $event)"
-                  @dragleave="onOrderDragLeave(entry.name)"
+                  @click="onOrderRowClick(row.entry, $event)"
+                  @dragstart="onOrderDragStart(row.name, $event)"
+                  @dragover.prevent="onOrderDragOver(row.name, $event)"
+                  @dragleave="onOrderDragLeave(row.name)"
                   @drop.prevent="onOrderDrop"
                   @dragend="clearDrag"
                 >
                   <n-checkbox
                     size="small"
-                    :checked="orderPicked.includes(entry.name)"
+                    :checked="orderPickedSet.has(row.name)"
                     :title="t('order.checkTip')"
-                    @click.stop="toggleOrderPick(entry.name)"
+                    @click.stop="toggleOrderPick(row.name)"
                   />
                   <span class="drag-handle" :title="t('order.dragTip')"><Icon name="drag" :size="13" /></span>
-                  <span class="idx">{{ String(i + 1).padStart(2, '0') }}</span>
+                  <span class="idx">{{ row.idx }}</span>
                   <!-- 图标和已安装页同一份封面缓存：顺序页一屏几十行，只靠名字确实难认 -->
                   <div class="thumb">
-                    <img
-                      v-if="covers[entry.name]"
-                      :src="covers[entry.name]"
-                      alt=""
-                      loading="lazy"
-                      draggable="false"
-                    />
+                    <img v-if="row.cover" :src="row.cover" alt="" loading="lazy" draggable="false" />
                     <span v-else><Icon name="puzzle" :size="18" /></span>
                   </div>
                   <div class="oname">
-                    <div class="n" :title="zhNameOf(entry.name) ? t('installed.detail.origName', { name: entry.name }) : undefined">
-                      {{ zhNameOf(entry.name) || entry.name }}
-                      <span
-                        v-if="issuesOfName(entry.name).length > 0"
-                        class="orow-issue"
-                        :title="issuesOfName(entry.name).map((x) => x.message).join('\n')"
-                      >
-                        <Icon name="alert" :size="12" /> {{ issuesOfName(entry.name).length }}
+                    <div class="n" :title="row.nameTip">
+                      {{ row.label }}
+                      <span v-if="row.hasIssue" class="orow-issue" :title="row.issueTitle">
+                        <Icon name="alert" :size="12" /> {{ row.issueCount }}
                       </span>
                     </div>
-                    <div class="f">mods/{{ entry.name }}</div>
+                    <div class="f">mods/{{ row.name }}</div>
                   </div>
                   <div class="grow"></div>
                   <div class="omove">
-                    <button :disabled="i === 0 || rowBusy" :title="t('order.moveUp')" @click.stop="moveBy(entry.name, -1)"><Icon name="chevron-up" :size="13" /></button>
+                    <button :disabled="row.first || rowBusy" :title="t('order.moveUp')" aria-label="上移" @click.stop="moveBy(row.name, -1)">
+                      <Icon name="chevron-up" :size="13" />
+                    </button>
                     <button
-                      :disabled="i === orderMods.length - 1 || rowBusy"
+                      :disabled="row.last || rowBusy"
                       :title="t('order.moveDown')"
-                      @click.stop="moveBy(entry.name, 1)"
+                      aria-label="下移"
+                      @click.stop="moveBy(row.name, 1)"
                     >
                       <Icon name="chevron-down" :size="13" />
                     </button>
                   </div>
                   <AppSwitch
-                    :value="entry.enabled"
+                    :value="row.entry.enabled"
                     :loading="rowBusy"
                     @click.stop
-                    @update:value="toggleByName(entry.name, entry.name, entry.enabled)"
+                    @update:value="toggleByName(row.name, row.name, row.entry.enabled)"
                   />
                   <n-dropdown
                     trigger="click"
                     size="small"
                     :options="ORDER_ROW_MENU"
-                    @select="(key: string) => onOrderRowMenu(key, entry)"
+                    @select="(key: string) => onOrderRowMenu(key, row.entry)"
                   >
-                    <button class="row-more" :title="t('order.moreTip')" @click.stop><Icon name="more" :size="14" /></button>
+                    <button class="row-more" :title="t('order.moreTip')" aria-label="更多操作" @click.stop><Icon name="more" :size="14" /></button>
                   </n-dropdown>
                 </div>
                 <!-- 引导演示行：顺序为空时顶上来，让第 6 步的拖动说明有行可指 -->
@@ -8833,6 +9567,22 @@ function onGlobalKey(event: KeyboardEvent): void {
                 <div v-if="issues.length === 0" class="issue">
                   {{ t('order.allGood') }}
                 </div>
+                <!-- 右栏先说清只查了「顺序文件本身」；社区规则查出的互斥/过时问题在诊断页底部，
+                     这里给条摘要和直达入口，免得用户以为「没有发现问题」等于全部通过 -->
+                <template v-if="rulesReady && ruleIssueCount > 0">
+                  <h4 class="rule-head">
+                    <span class="dot" :class="ruleHasConflict ? 'err' : 'warn'"></span>
+                    {{ t('order.sideRulesTitle', { n: ruleIssueCount }) }}
+                  </h4>
+                  <div class="issue">
+                    <div class="grow" style="min-width: 0">
+                      <div>{{ ruleBreakdownText }}</div>
+                      <div class="dep-fix">
+                        <AppButton @click="gotoRulesSection">{{ t('order.sideRulesGo') }}</AppButton>
+                      </div>
+                    </div>
+                  </div>
+                </template>
               </div>
             </div>
           </template>
@@ -8949,57 +9699,203 @@ function onGlobalKey(event: KeyboardEvent): void {
             </div>
           </div>
         </div>
-        <div v-if="linkEditFor" class="modal-mask" @click.self="closeLinkEdit">
-          <div class="modal">
-            <div class="modal-head">
-              <div>
-                <div class="modal-title">{{ t('modals.linkTitle') }}</div>
-                <div class="modal-sub mono">mods/{{ linkEditFor }}</div>
+        <!-- 补全 N 网链接后「搜到多条结果」的完整清单（issue #2 第 1 条）。
+             两件事共用这一个弹窗（HIG modality.md / sheets.md：一个模态任务只占一屏，不叠两层窗）：
+             - 第一步 清单：列出所有待挑的目录，整行可点（role=listitem 的 button），行尾「去挑 ›」提示可进入
+             - 第二步 候选：标题左侧「‹ 返回清单」回上一步（Esc 同效），右上角 X 关掉整个弹窗；
+               每行是候选：[#编号] [主名 + 作者 · 版本 · ↓下载量（+占用警示）] [关联 ›]，点整行就关联
+             两步都允许点空白遮罩关闭：工具栏的「待挑」按钮是常驻入口，关掉后随时能再打开 -->
+        <AppDialog
+          :open="ambiguousOpen"
+          :title="pickFor ? t('installed.pickTitle') : t('installed.ambigTitle')"
+          :sub="pickFor ? t('installed.pickSub', { folder: zhNameOf(pickFor.folder) || pickFor.folder, n: pickItems.length, total: pickTotal }) : t('installed.ambigSub', { n: ambiguousList.length })"
+          :busy="pickSaving"
+          :width="pickFor ? 'wide' : 'mid'"
+          :back-label="pickFor ? t('installed.pickBack') : ''"
+          @back="backToPickList"
+          @close="backToPickList(); ambiguousOpen = false"
+        >
+          <Transition name="pick-step" mode="out-in">
+            <div v-if="!pickFor" key="list" class="ambig-wrap">
+              <div class="ambig-list" role="list">
+                <!-- 一行就是一个整行可点的按钮：序号 · 译名/目录/命中数 · 「去挑 ›」。
+                     此时还没确定是哪个 N 网模组，不摆封面，也不按名称去搜首条结果当图标 -->
+                <div
+                  v-for="row in pendingPickRows"
+                  :key="row.folder"
+                  class="ambig-row"
+                  role="listitem"
+                >
+                  <button type="button" class="ambig-hit" @click="openPick(row)">
+                    <span class="ambig-idx mono" aria-hidden="true">{{ row.idx }}</span>
+                    <span class="ambig-main">
+                      <span class="ambig-folder">{{ row.label }}</span>
+                      <span class="ambig-subline">
+                        <span v-if="row.isTranslated" class="ambig-path mono" :title="row.path">{{ row.path }}</span>
+                        <span class="ambig-total">{{ t('installed.ambigTotal', { n: row.total }) }}</span>
+                      </span>
+                    </span>
+                    <span class="ambig-go" aria-hidden="true">
+                      {{ t('installed.ambigPick') }}<Icon name="chevron-right" :size="13" />
+                    </span>
+                  </button>
+                </div>
               </div>
-              <div class="spacer"></div>
-              <AppButton @click="closeLinkEdit">{{ t('modals.close') }}</AppButton>
+              <div class="setting-hint ambig-foot">{{ t('installed.ambigTip') }}</div>
             </div>
-            <div class="modal-body">
-              <div class="setting-hint">
-                {{ t('modals.linkDesc') }}
+            <div v-else key="pick" class="pick-wrap">
+              <div class="pick-head">
+                <span class="pick-target mono" :title="`mods/${pickFor.folder}`">mods/{{ pickFor.folder }}</span>
+                <span v-if="pickKeyword" class="pick-kw">{{ t('installed.pickKeyword', { kw: pickKeyword }) }}</span>
               </div>
-              <n-input
-                v-model:value="linkInput"
-                size="small"
-                style="margin-top: 10px"
-                :placeholder="t('modals.linkPlaceholder')"
-                @keyup.enter="saveModLink"
-              />
-              <div v-if="linkError" class="notice warn link-notice">{{ linkError }}</div>
-              <div class="setting-hint link-help">
-                {{ t('modals.forgotId') }}
-                <AppButton @click="searchNexusForName(linkEditFor)">{{ t('modals.searchNexusFor', { name: nameOfFolder(linkEditFor) }) }}</AppButton>
+              <div v-if="pickBusy" class="pick-empty pick-loading" role="status">
+                <span class="pick-spin" aria-hidden="true"></span>{{ t('installed.pickSearching') }}
               </div>
-            </div>
-            <div class="modal-foot">
-              <template v-if="linkConfirmClear">
-                <span class="log-warn">{{ t('modals.unlinkWarn') }}</span>
-                <div class="spacer"></div>
-                <AppButton size="md" :disabled="linkBusy" @click="linkConfirmClear = false">{{ t('modals.cancel') }}</AppButton>
-                <AppButton size="md" variant="danger" :disabled="linkBusy" @click="clearModLink">{{ t('modals.confirmUnlink') }}</AppButton>
+              <template v-else-if="pickItems.length === 0">
+                <div class="pick-empty pick-err" role="alert">
+                  <Icon name="alert" :size="15" />
+                  <span>{{ pickError || t('installed.pickEmpty', { keyword: pickKeyword }) }}</span>
+                </div>
               </template>
               <template v-else>
-                <AppButton size="md" :disabled="linkBusy" @click="closeLinkEdit">{{ t('modals.cancel') }}</AppButton>
-                <div class="spacer"></div>
-                <AppButton size="md" variant="danger"
-                  v-if="modLinks[linkEditFor]"
-                  :disabled="linkBusy"
-                  @click="linkConfirmClear = true"
-                >
-                  {{ t('modals.unlink') }}
-                </AppButton>
-                <AppButton size="md" variant="primary" :disabled="linkBusy" @click="saveModLink">
-                  {{ linkBusy ? t('modals.saving') : t('modals.save') }}
-                </AppButton>
+                <div v-if="pickError" class="pick-inline-err" role="alert">
+                  <Icon name="alert" :size="13" />
+                  <span>{{ pickError }}</span>
+                </div>
+                <div class="pick-list" role="list">
+                  <!-- 每行四个独立命中区：#编号 · 图标（点开放大看）· 信息（纯展示，不可点）·
+                       「关联」按钮（唯一会写关联的入口，整行不再可点，避免误触）· 「打开 N 网页面」 -->
+                  <div
+                    v-for="row in pickRows"
+                    :key="row.id"
+                    class="pick-row"
+                    :class="{ occupied: Boolean(row.usedBy), saving: pickingId === row.id, busy: pickSaving }"
+                    role="listitem"
+                  >
+                    <span class="pick-id mono">#{{ row.id }}</span>
+                    <button
+                      v-if="row.icon"
+                      type="button"
+                      class="zoom-btn"
+                      :title="t('installed.coverZoomTip')"
+                      :aria-label="t('installed.coverZoomAria', { name: row.label })"
+                      :disabled="pickSaving"
+                      @click="openLightbox(row.icon, row.label, $event.currentTarget)"
+                    >
+                      <span class="pick-icon" aria-hidden="true">
+                        <img
+                          :src="row.icon"
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                          @error="hideCover(row.id)"
+                        />
+                      </span>
+                      <span class="zoom-badge" aria-hidden="true"><Icon name="search" :size="11" /></span>
+                    </button>
+                    <span v-else class="pick-icon" aria-hidden="true"><Icon name="puzzle" :size="18" /></span>
+                    <div class="pick-main">
+                      <span class="pick-name" :title="row.nameTip">{{ row.label }}</span>
+                      <span v-if="row.original" class="pick-orig">{{ t('browse.originalName', { name: row.original }) }}</span>
+                      <span class="pick-meta">
+                        <span>{{ row.author }}</span>
+                        <span class="pick-dot" aria-hidden="true">·</span>
+                        <span>{{ row.version }}</span>
+                        <span class="pick-dot" aria-hidden="true">·</span>
+                        <span>↓ {{ row.downloads }}</span>
+                      </span>
+                      <span v-if="row.usedBy" class="pick-used">
+                        <Icon name="alert" :size="11" /> {{ t('installed.pickUsedBy', { folder: row.usedBy }) }}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      class="pick-link"
+                      :disabled="pickSaving"
+                      @click="chooseCandidate(row.cand)"
+                    >
+                      <span>{{ pickingId === row.id ? t('installed.pickLinking') : t('installed.pickLink') }}</span>
+                      <Icon v-if="pickingId !== row.id" name="chevron-right" :size="13" />
+                    </button>
+                    <button
+                      type="button"
+                      class="pick-ext"
+                      :title="t('installed.pickOpenNexusTip', { id: row.id })"
+                      :disabled="pickSaving"
+                      @click="openModPage(row.id)"
+                    >
+                      <Icon name="external" :size="13" />
+                      <span>{{ t('installed.pickOpenNexus') }}</span>
+                    </button>
+                  </div>
+                </div>
               </template>
             </div>
+          </Transition>
+          <template #footer>
+            <template v-if="pickFor">
+              <AppButton size="md" :disabled="pickSaving" :title="t('installed.pickManualTip')" @click="pickManually">
+                {{ t('installed.pickManual') }}
+              </AppButton>
+              <div class="spacer"></div>
+              <AppButton size="md" :disabled="pickSaving" @click="ambiguousOpen = false">{{ t('modals.close') }}</AppButton>
+            </template>
+            <template v-else>
+              <span class="ambig-foot-count">{{ t('installed.ambigPending', { n: ambiguousList.length }) }}</span>
+              <div class="spacer"></div>
+              <AppButton size="md" variant="primary" @click="ambiguousOpen = false">{{ t('modals.close') }}</AppButton>
+            </template>
+          </template>
+        </AppDialog>
+        <!-- 手动填写 / 修改 N 网编号。必须排在待挑弹窗后面：两层都 Teleport 到 body、z-index 相同，
+             DOM 更靠后的这一层才能盖在「挑一个正确的模组」上面（以前它是旧 .modal-mask，被压在了后面） -->
+        <AppDialog
+          :open="Boolean(linkEditFor)"
+          :title="t('modals.linkTitle')"
+          :sub="linkEditSub"
+          :busy="linkBusy"
+          @close="closeLinkEdit"
+        >
+          <div class="setting-hint">
+            {{ t('modals.linkDesc') }}
           </div>
-        </div>
+          <n-input
+            v-model:value="linkInput"
+            size="small"
+            style="margin-top: 10px"
+            :placeholder="t('modals.linkPlaceholder')"
+            @keyup.enter="saveModLink"
+          />
+          <div v-if="linkError" class="notice warn link-notice">{{ linkError }}</div>
+          <div class="setting-hint link-help">
+            {{ t('modals.forgotId') }}
+            <AppButton @click="searchNexusForName(linkEditFor)">{{ t('modals.searchNexusFor', { name: nameOfFolder(linkEditFor) }) }}</AppButton>
+          </div>
+          <template #footer>
+            <template v-if="linkConfirmClear">
+              <span class="log-warn">{{ t('modals.unlinkWarn') }}</span>
+              <div class="spacer"></div>
+              <AppButton size="md" :disabled="linkBusy" @click="linkConfirmClear = false">{{ t('modals.cancel') }}</AppButton>
+              <AppButton size="md" variant="danger" :disabled="linkBusy" @click="clearModLink">{{ t('modals.confirmUnlink') }}</AppButton>
+            </template>
+            <template v-else>
+              <AppButton size="md" :disabled="linkBusy" @click="closeLinkEdit">{{ t('modals.cancel') }}</AppButton>
+              <div class="spacer"></div>
+              <AppButton
+                v-if="linkEditLinked"
+                size="md"
+                variant="danger"
+                :disabled="linkBusy"
+                @click="linkConfirmClear = true"
+              >
+                {{ t('modals.unlink') }}
+              </AppButton>
+              <AppButton size="md" variant="primary" :disabled="linkBusy" @click="saveModLink">
+                {{ linkBusy ? t('modals.saving') : t('modals.save') }}
+              </AppButton>
+            </template>
+          </template>
+        </AppDialog>
         <!-- 分类管理：先建好、再往上贴。右键菜单与批量条都从这里取名字 -->
         <div v-if="tagPanelOpen" class="modal-mask" @click.self="closeTagPanel">
           <div class="modal tag-modal">
@@ -9068,196 +9964,232 @@ function onGlobalKey(event: KeyboardEvent): void {
             </div>
           </div>
         </div>
-        <!-- 编辑模组：名称 / 版本 / 作者 / 简介 / N 网关联 / 分类 一屏改完，
-             下半部分是只读信息（目录、大小、顺序、依赖），不用来回翻侧栏 -->
-        <div v-if="editFor && editTarget" class="modal-mask" @click.self="closeEdit">
-          <div class="modal edit-modal">
-            <div class="modal-head">
-              <div>
-                <div class="modal-title">{{ t('modals.editTitle') }}</div>
-                <div class="modal-sub mono">mods/{{ editFor }}</div>
-                <div class="modal-sub">{{ t('modals.editSub') }}</div>
-              </div>
-              <div class="spacer"></div>
-              <AppButton :disabled="editBusy" @click="closeEdit">{{ t('modals.close') }}</AppButton>
+        <!-- 本机显示信息：名称 / 版本 / 作者 / 简介 / N 网关联 / 分类 一屏改完，
+             右侧是只读的本机状态（目录、大小、顺序、依赖），不用来回翻侧栏 -->
+        <AppDialog
+          :open="Boolean(editFor && editTarget)"
+          :title="t('modals.editTitle')"
+          width="xl"
+          :busy="editBusy"
+          @close="closeEdit"
+        >
+          <template #sub>
+            <div v-if="editFor && editTarget" class="ef-head-sub">
+              <span class="ef-path mono">mods/{{ editFor }}</span>
+              <span class="ef-head-desc">{{ t('modals.editSub') }}</span>
             </div>
-            <div class="modal-body edit-body">
-              <div class="edit-cols">
-                <div class="edit-col">
-                  <div class="dlabel">{{ t('modals.editable') }}</div>
-                  <div class="edit-note">{{ t('modals.editNote') }}</div>
-                  <!-- 只用来看的三项：换了名字，模组本身还是原来那个 -->
-                  <div class="edit-sub">{{ t('modals.groupDisplay') }}</div>
-                  <div class="ov-row ov-col">
-                    <span>{{ t('modals.fName') }}</span>
-                    <div class="ov-field">
-                      <div class="ov-line">
-                        <n-input
-                          v-model:value="editForm.name"
-                          size="small"
-                          :placeholder="overrideRawOf('name') || t('modals.fNamePh')"
-                        />
+          </template>
+          <div v-if="editFor && editTarget" class="ef-wrap">
+            <div class="ef-intro">
+              <Icon name="edit" :size="14" class="ef-intro-icon" />
+              <div class="ef-intro-text">
+                <p>{{ t('modals.editNote') }}</p>
+                <p class="ef-intro-sub">{{ t('modals.editHint') }}</p>
+              </div>
+            </div>
+            <div class="ef-cols">
+              <div class="ef-form">
+                <!-- 只用来看的三项：换了名字，模组本身还是原来那个 -->
+                <section class="ef-sec">
+                  <h3 class="ef-sec-title">{{ t('modals.groupDisplay') }}</h3>
+                  <div class="ef-grid-2">
+                    <div class="ef-field">
+                      <div class="ef-label-row">
+                        <span class="ef-label">{{ t('modals.fName') }}</span>
                         <button
                           v-if="overrideActive('name')"
-                          class="ov-reset"
+                          type="button"
+                          class="ef-reset"
                           :title="t('modals.resetTip')"
-                          @click.prevent="resetOverride('name')"
-                        >{{ t('modals.reset') }}</button>
+                          :disabled="editBusy"
+                          @click="resetOverride('name')"
+                        >
+                          <Icon name="undo" :size="12" />{{ t('modals.reset') }}
+                        </button>
                       </div>
-                      <div v-if="overrideActive('name')" class="ov-origin">
+                      <n-input
+                        v-model:value="editForm.name"
+                        size="small"
+                        :placeholder="overrideRawOf('name') || t('modals.fNamePh')"
+                      />
+                      <div v-if="overrideActive('name')" class="ef-origin">
                         {{ t('modals.originLabel') }}：{{ overrideRawOf('name') || '—' }}
                       </div>
                     </div>
-                  </div>
-                  <div class="ov-row ov-col">
-                    <span>{{ t('modals.fAuthor') }}</span>
-                    <div class="ov-field">
-                      <div class="ov-line">
-                        <n-input
-                          v-model:value="editForm.author"
-                          size="small"
-                          :placeholder="overrideRawOf('author') || t('modals.fAuthorPh')"
-                        />
+                    <div class="ef-field">
+                      <div class="ef-label-row">
+                        <span class="ef-label">{{ t('modals.fAuthor') }}</span>
                         <button
                           v-if="overrideActive('author')"
-                          class="ov-reset"
+                          type="button"
+                          class="ef-reset"
                           :title="t('modals.resetTip')"
-                          @click.prevent="resetOverride('author')"
-                        >{{ t('modals.reset') }}</button>
+                          :disabled="editBusy"
+                          @click="resetOverride('author')"
+                        >
+                          <Icon name="undo" :size="12" />{{ t('modals.reset') }}
+                        </button>
                       </div>
-                      <div v-if="overrideActive('author')" class="ov-origin">
+                      <n-input
+                        v-model:value="editForm.author"
+                        size="small"
+                        :placeholder="overrideRawOf('author') || t('modals.fAuthorPh')"
+                      />
+                      <div v-if="overrideActive('author')" class="ef-origin">
                         {{ t('modals.originLabel') }}：{{ overrideRawOf('author') || '—' }}
                       </div>
                     </div>
                   </div>
-                  <div class="ov-row ov-col">
-                    <span>{{ t('modals.fDesc') }}</span>
-                    <div class="ov-field">
-                      <n-input
-                        v-model:value="editForm.description"
-                        type="textarea"
-                        size="small"
-                        :autosize="{ minRows: 3, maxRows: 6 }"
-                        :placeholder="overrideRawOf('description') || t('modals.fDescPh')"
-                      />
-                      <div class="ov-foot">
-                        <span v-if="overrideActive('description')" class="ov-origin">
-                          {{ t('modals.originLabel') }}：{{ overrideRawOf('description') || '—' }}
-                        </span>
-                        <span class="spacer"></span>
-                        <button
-                          v-if="overrideActive('description')"
-                          class="ov-reset"
-                          :title="t('modals.resetTip')"
-                          @click.prevent="resetOverride('description')"
-                        >{{ t('modals.reset') }}</button>
-                      </div>
+                  <div class="ef-field">
+                    <div class="ef-label-row">
+                      <span class="ef-label">{{ t('modals.fDesc') }}</span>
+                      <button
+                        v-if="overrideActive('description')"
+                        type="button"
+                        class="ef-reset"
+                        :title="t('modals.resetTip')"
+                        :disabled="editBusy"
+                        @click="resetOverride('description')"
+                      >
+                        <Icon name="undo" :size="12" />{{ t('modals.reset') }}
+                      </button>
+                    </div>
+                    <n-input
+                      v-model:value="editForm.description"
+                      type="textarea"
+                      size="small"
+                      :autosize="{ minRows: 4, maxRows: 8 }"
+                      :placeholder="overrideRawOf('description') || t('modals.fDescPh')"
+                    />
+                    <div v-if="overrideActive('description')" class="ef-origin">
+                      {{ t('modals.originLabel') }}：{{ overrideRawOf('description') || '—' }}
                     </div>
                   </div>
-                  <!-- 剩下三项是有实际作用的：版本参与检查更新，链接决定去哪查，分类只在本机 -->
-                  <div class="edit-sub">{{ t('modals.groupMeta') }}</div>
-                  <div class="ov-row ov-col">
-                    <span>{{ t('modals.fVersion') }}</span>
-                    <div class="ov-field">
-                      <div class="ov-line">
-                        <n-input
-                          v-model:value="editForm.version"
-                          size="small"
-                          :placeholder="overrideRawOf('version') || t('modals.fVersionPh')"
-                        />
+                </section>
+                <!-- 剩下三项是有实际作用的：版本参与检查更新，链接决定去哪查，分类只在本机 -->
+                <section class="ef-sec">
+                  <h3 class="ef-sec-title">{{ t('modals.groupMeta') }}</h3>
+                  <div class="ef-grid-2">
+                    <div class="ef-field">
+                      <div class="ef-label-row">
+                        <span class="ef-label">{{ t('modals.fVersion') }}</span>
                         <button
                           v-if="overrideActive('version')"
-                          class="ov-reset"
+                          type="button"
+                          class="ef-reset"
                           :title="t('modals.resetTip')"
-                          @click.prevent="resetOverride('version')"
-                        >{{ t('modals.reset') }}</button>
-                      </div>
-                      <div class="ov-origin">{{ t('modals.versionHint') }}</div>
-                    </div>
-                  </div>
-                  <label class="ov-row ov-col">
-                    <span>{{ t('modals.fLink') }}</span>
-                    <n-input
-                      v-model:value="editForm.link"
-                      size="small"
-                      :placeholder="t('modals.fLinkPh')"
-                    />
-                  </label>
-                  <div class="ov-row ov-col">
-                    <span>{{ t('modals.fTags') }}</span>
-                    <div class="ov-field">
-                      <div class="tag-row">
-                        <span v-for="tag in editForm.tags" :key="tag" class="tag-pill">
-                          {{ tag }}
-                          <button class="tag-x" :title="t('modals.removeTagTip', { name: tag })" @click="editTagRemove(tag)">×</button>
-                        </span>
-                        <span v-if="editForm.tags.length === 0" class="dim">{{ t('modals.noTagYet') }}</span>
-                      </div>
-                      <div class="tag-add">
-                        <n-input
-                          v-model:value="editTagDraft"
-                          size="small"
-                          :placeholder="t('modals.tagAddPh')"
-                          @keyup.enter="editTagAdd"
-                        />
-                        <AppButton size="sm" :disabled="!editTagDraft.trim()" @click="editTagAdd">{{ t('modals.add') }}</AppButton>
-                      </div>
-                      <div class="tag-suggest">
-                        <button
-                          v-for="tg in quickTagNames"
-                          :key="tg"
-                          class="tag-chip"
-                          :class="{ on: editForm.tags.includes(tg) }"
-                          :disabled="editForm.tags.includes(tg)"
-                          @click="editTagQuick(tg)"
+                          :disabled="editBusy"
+                          @click="resetOverride('version')"
                         >
-                          ＋{{ tg }}
+                          <Icon name="undo" :size="12" />{{ t('modals.reset') }}
                         </button>
-                        <span v-if="quickTagNames.length === 0" class="dim">
-                          {{ t('modals.quickHint') }}
-                        </span>
+                      </div>
+                      <n-input
+                        v-model:value="editForm.version"
+                        size="small"
+                        :placeholder="overrideRawOf('version') || t('modals.fVersionPh')"
+                      />
+                      <div v-if="overrideActive('version')" class="ef-origin">
+                        {{ t('modals.originLabel') }}：{{ overrideRawOf('version') || '—' }}
                       </div>
                     </div>
+                    <div class="ef-field">
+                      <div class="ef-label-row">
+                        <span class="ef-label">{{ t('modals.fLink') }}</span>
+                      </div>
+                      <n-input
+                        v-model:value="editForm.link"
+                        size="small"
+                        :placeholder="t('modals.fLinkPh')"
+                      />
+                    </div>
                   </div>
-                </div>
-                <div class="edit-col">
-                  <div class="dlabel">{{ t('modals.readOnly') }}</div>
-                  <div class="kv"><span>{{ t('modals.kDir') }}</span><span class="mono">mods/{{ editTarget.folder }}</span></div>
-                  <div class="kv"><span>{{ t('modals.kState') }}</span><span>{{ editTarget.enabled ? t('modals.stateOn') : t('modals.stateOff') }}</span></div>
-                  <div class="kv"><span>{{ t('modals.kOrder') }}</span><span>{{ editTarget.orderIndex ?? t('modals.unregistered') }}</span></div>
-                  <div class="kv"><span>{{ t('modals.kFiles') }}</span><span>{{ editTarget.fileCount }}</span></div>
-                  <div class="kv"><span>{{ t('modals.kBytes') }}</span><span>{{ fmtBytes(editTarget.bytes) }}</span></div>
-                  <div class="kv">
-                    <span>{{ t('modals.kNexusId') }}</span>
-                    <span class="mono">{{ effectiveModId(editTarget) ? `#${effectiveModId(editTarget)}` : t('modals.unlinked') }}</span>
+                  <div class="ef-origin ef-version-hint">{{ t('modals.versionHint') }}</div>
+                  <div class="ef-field">
+                    <div class="ef-label-row">
+                      <span class="ef-label">{{ t('modals.fTags') }}</span>
+                    </div>
+                    <div class="tag-row">
+                      <span v-for="tag in editForm.tags" :key="tag" class="tag-pill">
+                        {{ tag }}
+                        <button class="tag-x" :title="t('modals.removeTagTip', { name: tag })" :aria-label="t('modals.removeTagTip', { name: tag })" @click="editTagRemove(tag)">×</button>
+                      </span>
+                      <span v-if="editForm.tags.length === 0" class="dim">{{ t('modals.noTagYet') }}</span>
+                    </div>
+                    <div class="tag-add">
+                      <n-input
+                        v-model:value="editTagDraft"
+                        size="small"
+                        :placeholder="t('modals.tagAddPh')"
+                        @keyup.enter="editTagAdd"
+                      />
+                      <AppButton size="sm" :disabled="!editTagDraft.trim()" @click="editTagAdd">{{ t('modals.add') }}</AppButton>
+                    </div>
+                    <div class="tag-suggest">
+                      <button
+                        v-for="tg in quickTagNames"
+                        :key="tg"
+                        class="tag-chip"
+                        :class="{ on: editForm.tags.includes(tg) }"
+                        :disabled="editForm.tags.includes(tg)"
+                        @click="editTagQuick(tg)"
+                      >
+                        ＋{{ tg }}
+                      </button>
+                      <span v-if="quickTagNames.length === 0" class="dim">
+                        {{ t('modals.quickHint') }}
+                      </span>
+                    </div>
                   </div>
-                  <div class="kv">
-                    <span>{{ t('modals.kOverridden') }}</span>
-                    <span>{{ localRecordFields(editTarget).length ? localRecordFields(editTarget).map((f) => t(OVERRIDE_LABELS[f])).join(' / ') : t('modals.none') }}</span>
-                  </div>
-                  <div class="kv" v-if="editTarget.requires.length > 0">
-                    <span>{{ t('modals.kRequires') }}</span><span class="mono">{{ editTarget.requires.join(' / ') }}</span>
-                  </div>
-                  <div class="kv" v-if="editTarget.loadAfter.length > 0">
-                    <span>{{ t('modals.kAfter') }}</span><span class="mono">{{ editTarget.loadAfter.join(' / ') }}</span>
-                  </div>
-                  <div class="edit-hint">
-                    {{ t('modals.editHint') }}
-                  </div>
-                </div>
+                </section>
               </div>
-              <div v-if="editError" class="notice warn">{{ editError }}</div>
+              <aside class="ef-meta">
+                <div class="ef-meta-head">
+                  <Icon name="file" :size="12" />
+                  <span>{{ t('modals.readOnly') }}</span>
+                </div>
+                <div class="ef-kv"><span>{{ t('modals.kDir') }}</span><span class="mono">mods/{{ editTarget.folder }}</span></div>
+                <div class="ef-kv">
+                  <span>{{ t('modals.kState') }}</span>
+                  <span class="ef-state" :class="{ off: !editTarget.enabled }">
+                    <i></i>{{ editTarget.enabled ? t('modals.stateOn') : t('modals.stateOff') }}
+                  </span>
+                </div>
+                <div class="ef-kv"><span>{{ t('modals.kOrder') }}</span><span>{{ editTarget.orderIndex ?? t('modals.unregistered') }}</span></div>
+                <div class="ef-kv"><span>{{ t('modals.kFiles') }}</span><span>{{ editTarget.fileCount }}</span></div>
+                <div class="ef-kv"><span>{{ t('modals.kBytes') }}</span><span>{{ fmtBytes(editTarget.bytes) }}</span></div>
+                <div class="ef-kv">
+                  <span>{{ t('modals.kNexusId') }}</span>
+                  <span class="mono">{{ effectiveModId(editTarget) ? `#${effectiveModId(editTarget)}` : t('modals.unlinked') }}</span>
+                </div>
+                <div class="ef-kv">
+                  <span>{{ t('modals.kOverridden') }}</span>
+                  <span :class="{ 'ef-local': localRecordFields(editTarget).length > 0 }">{{ localRecordFields(editTarget).length ? localRecordFields(editTarget).map((f) => t(OVERRIDE_LABELS[f])).join(' / ') : t('modals.none') }}</span>
+                </div>
+                <div class="ef-kv" v-if="editTarget.requires.length > 0">
+                  <span>{{ t('modals.kRequires') }}</span><span class="mono">{{ editTarget.requires.join(' / ') }}</span>
+                </div>
+                <div class="ef-kv" v-if="editTarget.loadAfter.length > 0">
+                  <span>{{ t('modals.kAfter') }}</span><span class="mono">{{ editTarget.loadAfter.join(' / ') }}</span>
+                </div>
+              </aside>
             </div>
-            <div class="modal-foot">
-              <span class="dim">{{ editDirtyCount > 0 ? t('modals.dirty', { n: editDirtyCount }) : t('modals.clean') }}</span>
-              <div class="spacer"></div>
+            <div v-if="editError" class="notice warn ef-error">{{ editError }}</div>
+          </div>
+          <template #footer>
+            <template v-if="editFor && editTarget">
+              <span class="ef-status" :class="{ on: editDirtyCount > 0 }">
+                <i class="ef-status-dot"></i>
+                {{ editDirtyCount > 0 ? t('modals.dirty', { n: editDirtyCount }) : t('modals.clean') }}
+              </span>
+              <span class="spacer"></span>
               <AppButton size="md" :disabled="editBusy" @click="closeEdit">{{ t('modals.cancel') }}</AppButton>
               <AppButton size="md" variant="primary" :disabled="editBusy || editDirtyCount === 0" @click="saveEdit">
                 {{ editBusy ? t('modals.saving') : t('modals.save') }}
               </AppButton>
-            </div>
-          </div>
-        </div>
+            </template>
+          </template>
+        </AppDialog>
         <!-- 手填模组信息：作者没写版本号/作者/简介时，让用户补，补的值直接参与更新检查 -->
         <div v-if="overrideFor" class="modal-mask" @click.self="closeOverrideEdit">
           <div class="modal">
@@ -9561,7 +10493,7 @@ function onGlobalKey(event: KeyboardEvent): void {
                 <template v-else>{{ seg.text }}</template>
               </template>
             </span>
-            <button class="toast-x" :title="t('modals.closeToast')" @click="dropToast(tt.id)">×</button>
+            <button class="toast-x" :title="t('modals.closeToast')" :aria-label="t('modals.closeToast')" @click="dropToast(tt.id)">×</button>
             <!-- 消失进度条：走完这条就没了，悬停时暂停 -->
             <i class="toast-bar" :style="{ animationDuration: tt.life + 'ms' }" aria-hidden="true"></i>
           </div>
@@ -9683,20 +10615,26 @@ function onGlobalKey(event: KeyboardEvent): void {
             <div class="drop-sub">{{ t('drop.sub') }}</div>
           </div>
         </div>
-        <!-- 封面大图：点图切换适应/原尺寸，Esc 或点背景关闭 -->
-        <div v-if="lightboxSrc" class="lightbox" @click.self="closeLightbox">
-          <img
-            :src="lightboxSrc"
-            :class="{ fit: lightboxFit }"
-            alt=""
-            @click="lightboxFit = !lightboxFit"
-          />
-          <div class="lightbox-bar">
-            <span class="lb-name">{{ selectedMod ? displayNameOf(selectedMod) : '' }}</span>
-            <span class="lb-hint">{{ lightboxFit ? t('lightbox.zoomIn') : t('lightbox.zoomOut') }} · {{ t('lightbox.esc') }}</span>
-            <AppButton @click="closeLightbox">{{ t('modals.close') }}</AppButton>
-          </div>
-        </div>
+        <!-- 封面大图：点图切换适应/原尺寸，Esc 或点背景关闭。
+             Teleport 到 body 并压在弹窗（z-index 2000）之上，候选弹窗里点图标放大时才不会被弹窗盖住 -->
+        <Teleport to="body">
+          <Transition name="lightbox">
+            <div v-if="lightboxSrc" class="lightbox" @click.self="closeLightbox">
+              <img
+                ref="lightboxImgEl"
+                :src="lightboxSrc"
+                :class="{ fit: lightboxFit }"
+                alt=""
+                @click="lightboxFit = !lightboxFit"
+              />
+            <div class="lightbox-bar">
+                <span class="lb-name">{{ lightboxLabel || (selectedMod ? displayNameOf(selectedMod) : '') }}</span>
+                <span class="lb-hint">{{ lightboxFit ? t('lightbox.zoomIn') : t('lightbox.zoomOut') }} · {{ t('lightbox.esc') }}</span>
+                <AppButton @click="closeLightbox">{{ t('modals.close') }}</AppButton>
+              </div>
+            </div>
+          </Transition>
+        </Teleport>
       </div>
     </div>
   </div>

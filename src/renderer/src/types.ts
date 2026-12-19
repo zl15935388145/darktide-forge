@@ -2,8 +2,9 @@
 
 // 离线模型的状态定义在 core：主进程与渲染层共用同一份，免得字段名对不上
 import type { OfflineStatus } from '../../core/offlineTranslate.ts';
+import type { UpdateCache } from '../../core/updateCache.ts';
 
-export type { OfflineStatus };
+export type { OfflineStatus, UpdateCache };
 
 export interface InstalledMod {
   folder: string;
@@ -105,6 +106,8 @@ export interface Settings {
   autoEnable: boolean;
   /** 启动 6 秒后静默查一遍模组更新；关掉就只有点「检查更新」才查，省 Nexus 配额 */
   checkUpdateOnStart: boolean;
+  /** 启动 / 游戏更新 / 满 24 小时自动检查社区规则包 */
+  rulesAutoUpdate: boolean;
   /**
    * 翻译：engine 决定走离线模型还是有道智云。
    * 密钥只存本机，enabled 控制详情里要不要出现「译成中文」，names 控制列表里要不要跟中文名。
@@ -147,6 +150,34 @@ export interface AutoLinkSummary {
   ambiguous: { folder: string; total: number }[];
   skipped: number;
   failed: number;
+}
+
+/** 「去挑」里的一行候选：够分辨就行，不下载任何东西 */
+export interface LinkCandidate {
+  modId: number;
+  name: string;
+  author: string | null;
+  /** N 网简介；点「关联」时直接写进详情缓存，省掉再按编号查一次 */
+  summary: string | null;
+  version: string | null;
+  downloads: number;
+  updatedAt: string | null;
+  /** 这个编号已经绑在哪个目录上了（没绑是 null） */
+  usedBy: string | null;
+  /** N 网封面地址（搜索接口自带），没图是 null */
+  pictureUrl: string | null;
+}
+
+/** 点「关联」时把选中候选自带的搜索数据交给主进程，直接当详情/封面缓存种子 */
+export type LinkCandidateSeed = Pick<
+  LinkCandidate,
+  'modId' | 'name' | 'author' | 'summary' | 'version' | 'pictureUrl'
+>;
+
+/** 待挑清单里的一行 */
+export interface PendingPick {
+  folder: string;
+  total: number;
 }
 
 /** Nexus 榜单里的一条模组 */
@@ -281,7 +312,7 @@ export type DiagnoseAction =
   | { kind: 'open-mod-page'; label: string; modId: number; key?: string }
   | { kind: 'open-game-folder'; label: string; key?: string }
   | { kind: 'repair-order'; label: string; task: 'missing' | 'unlisted' | 'create' | 'reserved'; key?: string }
-  | { kind: 'goto'; label: string; view: 'order' | 'browse' | 'installed' | 'settings' | 'translate'; key?: string };
+  | { kind: 'goto'; label: string; view: 'order' | 'browse' | 'installed' | 'diag' | 'settings' | 'translate'; key?: string };
 
 export interface DiagnoseItem {
   id: string;
@@ -330,7 +361,7 @@ export interface ModDbStatus {
   entries?: ModDbEntry[];
 }
 
-/** 社区规则包状态：导没导入、版本、各类条目数（对应主进程 rulesStatusOf） */
+/** 社区规则包状态：导没导入、版本、各类条目数、上次检查时间（对应主进程 rulesStatusOf） */
 export interface RulesStatus {
   ok: boolean;
   message?: string;
@@ -339,9 +370,29 @@ export interface RulesStatus {
   /** 规则表版本；没导入时是空串 */
   version: string;
   importedAt: number;
-  /** 导入时的文件名，界面上显示「这份表从哪来」 */
+  /** 导入来源（上游在线更新时为 Servo-Modquisitor，手动导入时为文件名） */
   source: string;
   counts: { obsolete: number; mandatory: number; orderRules: number; conflicts: number; dependencies: number };
+  /** 上次成功检查上游的时间；0 表示还没查过 */
+  lastCheckedAt: number;
+  /** 上次查到的上游版本 */
+  latestVersion: string;
+  /** 上游是否已有比本机更新的版本还没装上 */
+  updateAvailable: boolean;
+}
+
+/** 规则包检查更新结果（对应主进程 rules:checkUpdate） */
+export interface RulesCheckUpdateResult {
+  ok: boolean;
+  /** 自动检查被开关或 24h / 游戏指纹节流挡住，没有发请求 */
+  skipped?: boolean;
+  /** 这次确实写入了新规则 */
+  updated?: boolean;
+  /** 查过且本地已经是最新 */
+  upToDate?: boolean;
+  previousVersion?: string;
+  message?: string;
+  status: RulesStatus;
 }
 
 /** 一条互斥冲突：两个模组都装着且都启用 */
@@ -389,7 +440,8 @@ export interface ModUpdateRow {
   version: string | null;
   latest: string | null;
   kind: UpdateKind;
-  note: string | null;
+  /** unknown 的原因码，界面自己翻译；null 表示没什么要说的 */
+  noteCode: 'missingOnNexus' | 'noLocalVersion' | null;
   updatedAt: string | null;
 }
 
@@ -496,8 +548,12 @@ export interface ForgeApi {
   openGameFolder(): Promise<{ ok: boolean; message?: string }>;
   /** 社区规则检查：过时模组、互斥冲突、缺必装、必须排最前的没排前面 */
   rulesFindings(): Promise<RuleFindings>;
-  /** 规则包状态：导没导入、版本、各类条数 */
+  /** 规则包状态：导没导入、版本、各类条数、上次检查时间 */
   rulesStatus(): Promise<RulesStatus>;
+  /** 检查并拉取规则包更新；{ auto: true } 会遵守自动更新开关与 24h / 游戏更新节流 */
+  rulesCheckUpdate(opts?: { auto?: boolean }): Promise<RulesCheckUpdateResult>;
+  /** 打开规则纠错 Issue 预填页 */
+  rulesOpenFeedback(payload?: { summary?: string; lang?: 'zh' | 'en' }): Promise<{ ok: boolean; message?: string }>;
   rulesImport(file?: string): Promise<RulesStatus & { canceled?: boolean }>;
   rulesClear(): Promise<{ ok: boolean }>;
   /** 打开上游数据文件的页面：rules = 社区规则表，modDb = 模组中文名库 */
@@ -526,6 +582,7 @@ export interface ForgeApi {
     autoInstall?: boolean;
     autoEnable?: boolean;
     checkUpdateOnStart?: boolean;
+    rulesAutoUpdate?: boolean;
   }): Promise<{ ok: boolean; settings?: Settings }>;
   setDesktop(patch: { trayOnClose?: boolean; autoLaunch?: boolean }): Promise<{
     ok: boolean;
@@ -663,9 +720,22 @@ export interface ForgeApi {
   setModLink(
     folder: string,
     input: string,
+    seed?: LinkCandidateSeed,
   ): Promise<{ ok: boolean; message?: string; modId?: number; url?: string; cleared?: boolean; duplicateOf?: string | null }>;
   /** 把没编号的模组整体自动搜一遍：多条结果留空，唯一结果才认领 */
   autoFillLinks(): Promise<AutoLinkSummary>;
+  /** 「去挑」：按目录名搜出可以点选的候选 */
+  linkCandidates(folder: string): Promise<{
+    ok: boolean;
+    /** 失败原因码，界面按它翻译；message 只用于日志兜底 */
+    code?: 'badFolder' | 'noGamePath' | 'noApiKey' | 'modNotFound' | 'noKeyword' | 'nexusError';
+    message?: string;
+    keyword: string;
+    total: number;
+    items: LinkCandidate[];
+  }>;
+  /** 待挑清单：搜到多条、还没定的目录（落过盘，重启后还在） */
+  pendingPicks(): Promise<{ ok: boolean; items: PendingPick[] }>;
   onAutoLinked(handler: (payload: AutoLinkSummary & { scope: string }) => void): () => void;
   setModOverride(
     folder: string,
@@ -738,6 +808,10 @@ export interface ForgeApi {
   }>;
   /** 更新检查的进度推送；返回取消订阅函数 */
   onUpdatesProgress(callback: (progress: { done: number; total: number; label: string }) => void): () => void;
+  /** 只算「哪些模组没关联 N 网」，纯本地不联网；扫完盘调一次，未关联标记立刻有数 */
+  localUpdateScan(): Promise<{ ok: boolean; message?: string; unlinked: string[] }>;
+  /** 上次全量检查的快照；没有返回 null，界面按「还没查过」显示 */
+  readUpdateCache(): Promise<{ ok: boolean; cache: UpdateCache | null }>;
   applyModUpdate(folder: string): Promise<{ ok: boolean; message?: string; opened?: boolean; url?: string; taskId?: string; queued?: boolean; modPageUrl?: string }>;
   /** 已安装列表的封面图：folder → 图片地址，没图的模组不出现在结果里 */
   coversLoad(items: { folder: string; homepage: string | null }[]): Promise<{ ok: boolean; message?: string; covers?: Record<string, string> }>;

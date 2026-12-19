@@ -53,11 +53,11 @@ test('判定：只有远端更新才提示，本地更新当已最新', () => {
 test('判定：查不到远端版本时说明原因，不假装已最新', () => {
   const missing = updateKind(null, '1.0');
   assert.equal(missing.kind, 'unknown');
-  assert.match(missing.note ?? '', /查不到/);
+  assert.equal(missing.noteCode, 'missingOnNexus');
 
   const noLocal = updateKind('1.0', null);
   assert.equal(noLocal.kind, 'unknown');
-  assert.match(noLocal.note ?? '', /没记下版本/);
+  assert.equal(noLocal.noteCode, 'noLocalVersion', '原因只给码，句子交给界面按语言拼');
 });
 
 const ref = (folder: string, modId: number, version: string | null): VersionRef => ({
@@ -88,7 +88,7 @@ test('计划：有新版排最前，已最新垫底，未知居中', () => {
 test('计划：某个模组没查到结果时给 unknown，不冒充已最新', () => {
   const rows = planUpdates([ref('a', 1, '1.0')], new Map<number, ModInfo | null>());
   assert.equal(rows[0].kind, 'unknown');
-  assert.ok(rows[0].note);
+  assert.equal(rows[0].noteCode, 'missingOnNexus');
 });
 
 test('计划：pending 只留真需要升的', () => {

@@ -57,7 +57,7 @@ export interface PairConflict {
 }
 
 export interface RuleFindings {
-  /** 装了但已被社区标记为过时的目录名 */
+  /** 装了且启用着、已被社区标记为过时的目录名 */
   obsolete: string[];
   /** 规则说必须排最前、但实际上被排到了后面的 */
   mandatoryNotFirst: string[];
@@ -188,7 +188,9 @@ export function ruleFindings(
   const enabled = new Set(enabledNames.map(lower));
 
   const obsoleteSet = new Set(rules.obsolete_mods.map(lower));
-  const obsolete = folders.filter((f) => obsoleteSet.has(lower(f)));
+  // 只看启用着的：禁用后的过时模组不会加载，不该继续挂在社区规则告警里
+  // （否则点「全部禁用」后提示永远不会消失，再点一次只会得到「状态没有需要改的」）
+  const obsolete = folders.filter((f) => obsoleteSet.has(lower(f)) && enabled.has(lower(f)));
 
   // mandatory：规则表给的是有序列表，这些模组都该排在所有非 mandatory 模组之前。
   // 判定方式：找到第一个「不是 mandatory」的模组位置，之后若还有 mandatory，就说明被插到了后面。

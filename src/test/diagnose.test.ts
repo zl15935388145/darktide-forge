@@ -140,6 +140,16 @@ test('诊断：免费账号与没配 key 都只是 info', () => {
   assert.equal(noKey.items.find((i) => i.id === 'nexus')?.status, 'info');
 });
 
+test('诊断：AML 那条用大白话解释，标题不直接甩缩写', () => {
+  const result = checkDiagnose(facts({ amlMods: 7 }));
+  const item = result.items.find((i) => i.id === 'aml');
+  assert.equal(item?.status, 'info');
+  assert.match(item?.title ?? '', /7 个模组写了「加载先后」说明/);
+  assert.equal((item?.title ?? '').includes('AML'), false);
+  assert.match(item?.detail ?? '', /Auto Mod Loading and Ordering/);
+  assert.match(item?.fix ?? '', /不需要处理/);
+});
+
 test('诊断：有模组但全禁用会单独说一句', () => {
   const result = checkDiagnose(facts({ modCount: 4, enabledCount: 0 }));
   const item = result.items.find((i) => i.id === 'mods-count');

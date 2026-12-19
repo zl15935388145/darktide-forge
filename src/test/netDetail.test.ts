@@ -4,7 +4,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeNetDetail, netDetailFromNexus, netDetailUsable, NET_DETAIL_TTL_MS } from '../core/netDetail.ts';
+import { mergeNetDetail, netDetailFromCandidate, netDetailFromNexus, netDetailUsable, NET_DETAIL_TTL_MS } from '../core/netDetail.ts';
 import type { ModNetDetail } from '../core/netDetail.ts';
 import type { InstalledMod } from '../core/types.ts';
 
@@ -64,6 +64,34 @@ test('netDetail：从 NexusMod 收敛时按上限截断，空的当 null', () =>
   assert.equal(d.author, null);
   assert.equal(d.summary?.length, 2000);
   assert.equal(d.at, 123);
+});
+
+test('netDetail：候选自带数据直接当缓存种子，编号对不上 / 缺名字 / 非 http 封面都判无效', () => {
+  const seed = {
+    modId: 42,
+    name: '  Quality of Life  ',
+    author: 'someone',
+    summary: 'x'.repeat(3000),
+    version: '2.1',
+    pictureUrl: 'https://cdn.example/pic.png',
+  };
+  const d = netDetailFromCandidate(seed, 42, 456);
+  assert.deepEqual(d, {
+    modId: 42,
+    name: 'Quality of Life',
+    author: 'someone',
+    summary: 'x'.repeat(2000),
+    version: '2.1',
+    pictureUrl: 'https://cdn.example/pic.png',
+    at: 456,
+  });
+  // 编号对不上：绝不把别的模组数据写进这条缓存
+  assert.equal(netDetailFromCandidate(seed, 43, 456), null);
+  assert.equal(netDetailFromCandidate({ ...seed, name: '   ' }, 42), null);
+  assert.equal(netDetailFromCandidate({ ...seed, pictureUrl: 'javascript:alert(1)' }, 42)?.pictureUrl, null);
+  assert.equal(netDetailFromCandidate({ ...seed, pictureUrl: null }, 42)?.pictureUrl, null);
+  assert.equal(netDetailFromCandidate(null, 42), null);
+  assert.equal(netDetailFromCandidate(seed, 0), null);
 });
 
 test('netDetail：编号变了或超过 TTL 都算过期', () => {

@@ -349,6 +349,16 @@ const EN: Record<string, string> = {
   '规则包导入失败：{0}': 'Rules pack import failed: {0}',
   '规则包已导入（v{0}）：{1} 个过时标记、{2} 条排序约束、{3} 对互斥、{4} 条依赖':
     'Rules pack imported (v{0}): {1} obsolete flags, {2} order rules, {3} conflicts, {4} dependencies',
+  '规则包已更新到 v{0}': 'Rules pack updated to v{0}',
+  '规则包已自动更新到 v{0}': 'Rules pack auto-updated to v{0}',
+  '规则包已是最新版本 v{0}': 'Rules pack is already up to date (v{0})',
+  '检查规则包更新失败：{0}': 'Rules pack update check failed: {0}',
+  '已开启：自动检查规则包更新': 'On — rules pack updates are checked automatically',
+  '已关闭自动检查规则包，需要时点「检查更新」':
+    'Automatic rules pack checks are off — use "Check for updates" when needed',
+  '已在浏览器打开上游规则表页面（GPL-3.0）': 'Opened the upstream rules table page in your browser (GPL-3.0)',
+  '打开纠错页面失败': 'Could not open the rule feedback page',
+  '打不开纠错页面：{0}': 'Could not open the rule feedback page: {0}',
   '已启用 {0} 个模组（顺序文件已备份），{1} 个不在加载顺序里没动':
     'Enabled {0} mods (load order file backed up); {1} are not in the load order and were left alone',
   '已禁用 {0} 个模组（顺序文件已备份），{1} 个不在加载顺序里没动':

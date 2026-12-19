@@ -21,9 +21,14 @@
      免得 var() 解析不到、退回继承色导致深浅不一 */
   --text-1: var(--text);
   --text-2: #a7a69f;
-  --text-3: #737875;
+  /* 辅助文字：原来 #737875 在 --panel 上只有 3.72:1，
+     按 HIG accessibility.md › Vision「17pt 以下需 4.5:1」提到 #959896（6.30:1） */
+  --text-3: #959896;
   /* 禁用态文字：比辅助文字更暗，但不能低到看不清 */
-  --text-disabled: #565a59;
+  --text-disabled: #656968;
+  /* 铜色底上的文字单独立一个变量：深色主题近黑，亮色主题必须纯白。
+     组件里再写死 #1a1613 这类颜色，换到亮色主题就会糊成一片 */
+  --on-brass: #171717;
   --brass: #d6a34a;
   --brass-2: #e6bd75;
   /* 悬停/按下两档单独给：主按钮的三种状态都要能和底色拉开 */
@@ -53,13 +58,19 @@
   --line-soft: #ece8e0;
   --text: #1d1f23;
   --text-2: #5c6068;
-  --text-3: #8d9199;
-  --text-disabled: #b3b0a6;
-  --brass: #9a7626;
-  --brass-2: #7d5f1c;
-  --brass-hover: #8a6a1f;
-  --brass-pressed: #6d5316;
+  /* 白底上原来 #8d9199 只有 3.16:1，压到 #6a6d74（5.05:1） */
+  --text-3: #6a6d74;
+  --text-disabled: #97958c;
+  /* 亮色下的铜色必须压深：原来的 #9a7626 放白字只有 4.21:1，
+     当正文色用也只有 4.21:1，两头都不达标。
+     #87661b 在三种底色上都过线：白底 5.32、panel-2 5.05、页面底 4.67 */
+  --brass: #87661b;
+  --brass-2: #6d5316;
+  /* 亮色系的悬停/按下是「更深」而不是「更亮」，深色底上提亮那套在这里会掉对比度 */
+  --brass-hover: #795c18;
+  --brass-pressed: #6c5216;
   --brass-muted: #d8c79f;
+  --on-brass: #ffffff;
   --ok: #2f7a58;
   --warn: #9a6f1d;
   --danger: #a83f38;
@@ -78,13 +89,17 @@
   --line-soft: #16222e;
   --text: #dbe6f0;
   --text-2: #93a5b8;
-  --text-3: #5f7286;
-  --text-disabled: #45566a;
+  /* 深海蓝底：--elev 是最亮的一层，所以辅助文字按它算，#7d8d9d 有 4.63:1 */
+  --text-3: #7d8d9d;
+  --text-disabled: #556477;
   --brass: #4f9ec4;
   --brass-2: #7cc2e0;
   --brass-hover: #6fb6da;
-  --brass-pressed: #3c7d9c;
+  /* 按下态与 App.vue 推导的 shade(brass, 0.10) 对齐：
+     原来的 #3c7d9c 压得太狠，深色字压上去只剩 4.10:1 */
+  --brass-pressed: #478eb0;
   --brass-muted: #2d5a70;
+  --on-brass: #04141d;
   --ok: #3f9c7a;
   --warn: #c9963f;
   --danger: #c4514a;
@@ -103,13 +118,15 @@
   --line-soft: #1a241f;
   --text: #e2e8e0;
   --text-2: #9baaa0;
-  --text-3: #68786f;
-  --text-disabled: #4a5850;
+  /* 冻原灰绿底：按最亮的 --elev 算，#818f88 有 4.57:1 */
+  --text-3: #818f88;
+  --text-disabled: #5a6760;
   --brass: #9ab55e;
   --brass-2: #b8d17e;
   --brass-hover: #acc879;
-  --brass-pressed: #7a9448;
+  --brass-pressed: #8ba355;
   --brass-muted: #4a5c33;
+  --on-brass: #10180c;
   --ok: #4f9070;
   --warn: #c9a94f;
   --danger: #c4544a;
@@ -128,13 +145,16 @@
   --line-soft: #241c2e;
   --text: #e8e2f0;
   --text-2: #a89db8;
-  --text-3: #75688a;
-  --text-disabled: #524663;
+  /* 紫黑底：按最亮的 --elev 算，#8e849f 有 4.67:1 */
+  --text-3: #8e849f;
+  --text-disabled: #685d77;
   --brass: #a07fd0;
   --brass-2: #c0a2e6;
   --brass-hover: #b89ae0;
-  --brass-pressed: #7f62ad;
+  /* 只压到 #9072bb：紫罗兰本身就亮，压到 #7f62ad 时深色字只剩 3.91:1 */
+  --brass-pressed: #9072bb;
   --brass-muted: #533f72;
+  --on-brass: #14091f;
   --ok: #4f9c80;
   --warn: #c9963f;
   --danger: #c4514a;
@@ -153,13 +173,15 @@
   --line-soft: #29241c;
   --text: #ece5d8;
   --text-2: #b0a692;
-  --text-3: #7a7263;
-  --text-disabled: #5c5548;
+  /* 暗褐底：按最亮的 --elev 算，#948e82 有 4.67:1 */
+  --text-3: #948e82;
+  --text-disabled: #6a6358;
   --brass: #d3a95a;
   --brass-2: #e8c684;
   --brass-hover: #e3bc72;
-  --brass-pressed: #a8813f;
+  --brass-pressed: #be9851;
   --brass-muted: #6b5734;
+  --on-brass: #1a1408;
   --ok: #6d9a72;
   --warn: #d0a24f;
   --danger: #c0604f;
@@ -195,12 +217,18 @@ body {
   overflow: hidden;
 }
 
-/* 按钮的基础外观、尺寸与主色已交给 Naive 的 n-button + themeOverrides，
-   这里只保留仍在用原生 <button> 的两类：侧栏 rail-item 和筛选 chip，兜住字体与光标。 */
+/* 按钮的基础外观、尺寸与主色已交给 Naive 的 n-button + themeOverrides；
+   原生 <button> 在这里兜住字体、光标和统一的过渡曲线。 */
 button {
   font: inherit;
   color: inherit;
   cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease,
+    transform 0.08s ease,
+    opacity 0.12s ease;
 }
 
 input[type='text'],
@@ -246,10 +274,12 @@ input[type='checkbox'] {
 }
 
 /* ---------------- 全局交互状态 ----------------
- * UX 规范要求每个可点元素都有 Hover / Pressed / Focus / Disabled 四态。
- * Hover 各组件自己已写；这里统一补两件容易漏的：
+ * UX 规范要求每个可点元素都有 Hover / Pressed / Focus / Disabled 四态；
+ * HIG buttons.md › Best practices：「Always include a press state for a custom button.」
+ * Hover 各组件自己已写；这里统一补其余几件容易漏的：
  *   1) 键盘焦点环：鼠标点击不显示，Tab 导航时一定看得见；
- *   2) 按下反馈：只做 1px 位移，120~180ms，不做缩放或弹跳。
+ *   2) 按下反馈：只做 1px 位移，80~150ms，不做缩放或弹跳（HIG motion.md）；
+ *   3) 禁用态：不许连光标都不变。
  */
 :focus-visible {
   outline: 2px solid var(--brass);
@@ -257,7 +287,7 @@ input[type='checkbox'] {
   border-radius: 3px;
 }
 
-/* Naive 组件自己有 focus 样式，这里只补「被 Tab 到时」的环，避免双框 */
+/* Naive 组件和自己写的按钮统一用 70% 铜色焦点环，offset 1px 避免贴边 */
 .n-button:focus-visible,
 .n-input:focus-within,
 .rail-item:focus-visible,
@@ -266,22 +296,45 @@ input[type='checkbox'] {
   outline-offset: 1px;
 }
 
+/* 所有原生按钮的按下反馈：1px 下压（各个组件里写过 :active 的会用自己的配色盖过位移） */
+button:not(:disabled):active {
+  transform: translateY(1px);
+}
+
 .n-button {
   transition:
     background-color 0.14s ease,
     border-color 0.14s ease,
     color 0.14s ease,
-    transform 0.1s ease;
+    box-shadow 0.12s ease,
+    transform 0.08s ease;
 }
 
+/* 按下时除了 1px 下压，再加一层内阴影：暗色主题里 26px 小按钮只靠位移几乎看不出来 */
 .n-button:not(.n-button--disabled):active {
   transform: translateY(1px);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28);
 }
 
-/* 禁用态统一压暗：不允许只靠 Naive 默认的透明度，暗色下会糊成一片 */
+/* 禁用态统一压暗 + 禁止光标：不允许只靠 Naive 默认的透明度，暗色下会糊成一片 */
+.n-button.n-button--disabled,
+button:disabled {
+  cursor: not-allowed;
+}
+
 .n-button.n-button--disabled {
   opacity: 0.55;
-  cursor: not-allowed;
+}
+
+/* 原生按钮里没自己写禁用透明度的，统一给一档 45%：禁用 ≠ 不可见，文字仍要读得出来 */
+.acct-logout:disabled,
+.acct-ext:disabled,
+.tour-skip:disabled,
+.toast-x:disabled,
+.tag-x:disabled,
+.link-btn:disabled,
+.tag-name:disabled {
+  opacity: 0.45;
 }
 
 /* 链接类按钮（没有背景的纯文字按钮）悬停给一条下划线，提示可点 */
@@ -1057,7 +1110,8 @@ input[type='checkbox'] {
   display: inline-flex;
   align-items: center;
   margin-left: 3px;
-  font-size: 9px;
+  /* 桌面端字号下限 10px（references/tokens.md） */
+  font-size: 10px;
   line-height: 1;
   color: var(--text-3);
   vertical-align: middle;
@@ -1507,6 +1561,22 @@ input[type='checkbox'] {
   margin-bottom: 16px;
 }
 
+/* 诊断页社区规则区块底部的「提交规则纠错」入口 */
+.diag-rules-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-3);
+}
+
+.diag-rules-foot .link-btn {
+  margin-left: 0;
+}
+
 /* 一行设置：图标 | 标题+说明 | 控件 */
 .set-row {
   display: flex;
@@ -1656,7 +1726,7 @@ input[type='checkbox'] {
 
 .seg-btn.active {
   background: var(--brass);
-  color: #1a1613;
+  color: var(--on-brass);
   font-weight: 600;
 }
 
@@ -2230,7 +2300,8 @@ input[type='checkbox'] {
   margin-left: 0;
   margin-top: 6px;
   line-height: 1.6;
-  color: var(--danger);
+  /* 文字的红色用 --danger-text，--danger 在深底上只有 3.3~4.1:1 */
+  color: var(--danger-text);
 }
 
 /* 译文是正文，用比原文稍亮一点的颜色区分「这是翻译过的」 */
@@ -2476,68 +2547,6 @@ input[type='checkbox'] {
 /* 已经被手填过的输入框加一条铜色左边框，一眼能看出这条不是作者写的 */
 .ov-hand {
   border-left: 2px solid var(--brass) !important;
-}
-
-/* 本机显示信息弹窗：输入框 + 右侧「还原」，下面一行作者原值对照 */
-.ov-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.ov-line .n-input {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-/* 还原是个次要动作，不做成按钮块，避免和「保存」抢注意力 */
-.ov-reset {
-  flex: none;
-  padding: 2px 7px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 11.5px;
-  line-height: 18px;
-  cursor: pointer;
-}
-
-.ov-reset:hover {
-  color: var(--brass);
-  border-color: var(--brass);
-}
-
-.ov-origin {
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--text-3);
-  overflow-wrap: anywhere;
-}
-
-.ov-foot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-/* 两个小标题：名称/简介只影响显示，版本/关联是有实际作用的，分开说 */
-.edit-sub {
-  margin: 16px 0 2px;
-  font-size: 11.5px;
-  letter-spacing: .02em;
-  color: var(--text-2);
-}
-
-.edit-note {
-  margin-top: 6px;
-  padding: 8px 10px;
-  border-radius: var(--radius);
-  background: var(--panel-2);
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 1.65;
 }
 
 .grow {
@@ -2799,11 +2808,12 @@ input[type='checkbox'] {
 
 .dep-chip.missing {
   border-color: var(--danger);
-  color: var(--danger);
+  /* 文字用 --danger-text：--danger 当文字用不达标，边框可以继续用 --danger */
+  color: var(--danger-text);
 }
 
 .dep-chip.missing i {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .dep-issue .dep-fix,
@@ -2853,6 +2863,12 @@ input[type='checkbox'] {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+/* 紧跟在社区规则小标题下的摘要条：分隔线已经画在标题上了，这里不再叠一条 */
+.side .rule-head + .issue {
+  border-top: 0;
+  padding-top: 2px;
 }
 
 .issue {
@@ -3070,7 +3086,7 @@ input[type='checkbox'] {
   font-size: 11px;
   font-weight: 700;
   line-height: 1;
-  color: #14171a;
+  color: var(--bg);
   background: var(--text-3);
 }
 
@@ -3114,6 +3130,7 @@ input[type='checkbox'] {
 }
 
 .toast-x {
+  position: relative;
   flex: 0 0 auto;
   width: 18px;
   height: 18px;
@@ -3124,6 +3141,13 @@ input[type='checkbox'] {
   color: var(--text-3);
   cursor: pointer;
   font-size: 14px;
+}
+
+/* 视觉 18×18，命中区扩到 24×24（HIG accessibility.md › Mobility 最小 20×20） */
+.toast-x::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
 }
 
 .toast-x:hover {
@@ -3170,8 +3194,9 @@ input[type='checkbox'] {
 }
 
 .row-more {
-  width: 24px;
-  height: 24px;
+  position: relative;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -3186,62 +3211,386 @@ input[type='checkbox'] {
   justify-content: center;
 }
 
-.row-more:hover {
+/* 视觉尺寸 26×26，命中区用伪元素往外扩到 34×34（HIG accessibility.md › Mobility：
+   最小 20×20、默认 28×28；行内只和左边按钮隔 4px，扩 4px 刚好贴着不抢点击） */
+.row-more::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
+.row-more:hover:not(:disabled) {
   background: var(--panel-2);
+  border-color: color-mix(in srgb, var(--brass) 45%, var(--line));
   color: var(--text-1);
 }
 
-/* 编辑弹窗：左右两栏，左可改右只读，窄窗口自动叠成上下 */
-.edit-modal {
-  width: min(880px, 92vw);
+.row-more:active:not(:disabled) {
+  background: var(--line-soft);
 }
 
-.edit-body {
-  max-height: min(70vh, 640px);
-  overflow-y: auto;
+.row-more:disabled {
+  opacity: 0.4;
 }
 
-.edit-cols {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: 22px;
-}
-
-@container (max-width: 720px) {
-  .edit-cols {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.edit-col {
+/* 本机显示信息弹窗：顶部一条说明，下面左表单（标签在上）右只读卡片；窄窗口自动叠成上下 */
+.ef-head-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
   min-width: 0;
 }
 
-/* 一格多行的表单字段（分类那种）：自己内部纵向排，不再参与 .ov-row 的两列网格 */
-.ov-field {
+.ef-path {
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--panel) 45%, transparent);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.ef-head-desc {
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.ef-wrap {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
+}
+
+.ef-intro {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--panel) 45%, transparent);
+}
+
+.ef-intro-icon {
+  margin-top: 3px;
+  color: var(--text-3);
+}
+
+.ef-intro-text {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-2);
+}
+
+.ef-intro-text p {
+  margin: 0;
+}
+
+.ef-intro-text .ef-intro-sub {
+  margin-top: 2px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.ef-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 272px;
+  align-items: start;
+  gap: 20px;
+}
+
+.ef-form {
   min-width: 0;
 }
 
-.ov-field .tag-add .n-input {
+.ef-sec {
+  min-width: 0;
+}
+
+.ef-sec + .ef-sec {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.ef-sec-title {
+  margin: 0 0 8px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.45;
+}
+
+.ef-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  margin-bottom: 12px;
+}
+
+/* 版本说明横跨两列排在输入框下面，长句不会被挤成窄条 */
+.ef-version-hint {
+  margin: -5px 0 12px;
+}
+
+.ef-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.ef-sec > .ef-field + .ef-field {
+  margin-top: 12px;
+}
+
+.ef-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.ef-label {
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+/* 「还原」是字段级次要动作：放在标签右侧，不做成实心按钮，避免和保存抢注意力；
+   点击区给足 24px，键盘聚焦有铜色焦点环 */
+.ef-reset {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  margin-right: -6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease,
+    transform 0.08s ease;
+}
+
+.ef-reset:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--brass-2);
+}
+
+.ef-reset:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.ef-reset:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--brass) 70%, transparent);
+  outline-offset: 1px;
+}
+
+.ef-reset:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ef-origin {
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.ef-field textarea {
+  resize: vertical;
+  min-height: 96px;
+  font-family: inherit;
+  line-height: 1.6;
+}
+
+.ef-field .tag-row {
+  margin: 0;
+}
+
+.ef-field .tag-add {
+  margin: 6px 0 5px;
+}
+
+.ef-field .tag-add .n-input {
   flex: 1 1 auto;
   min-width: 0;
 }
 
-.edit-cols .ov-row {
-  grid-template-columns: 76px minmax(0, 1fr);
+.ef-field .tag-chip {
+  min-height: 22px;
 }
 
-.edit-hint {
-  margin-top: 12px;
-  padding: 9px 11px;
-  border-radius: var(--radius);
-  background: var(--panel-2);
-  color: var(--text-2);
+.ef-meta {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 55%, var(--elev));
+}
+
+.ef-meta-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 8px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-3);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1.5;
+}
+
+.ef-kv {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 0;
   font-size: 12px;
-  line-height: 1.65;
+  line-height: 1.55;
+}
+
+.ef-kv + .ef-kv {
+  border-top: 1px solid color-mix(in srgb, var(--line-soft) 70%, transparent);
+}
+
+.ef-kv > span:first-child {
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+.ef-kv > span:last-child {
+  min-width: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.ef-kv .ef-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ef-kv .ef-state i {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.ef-kv .ef-state.off i {
+  background: var(--text-3);
+}
+
+.ef-kv .ef-local {
+  color: var(--brass-2);
+}
+
+.ef-kv .mono {
+  font-size: 11.5px;
+}
+
+.ef-error {
+  margin-top: 2px;
+}
+
+.ef-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.ef-status.on {
+  color: var(--brass-2);
+}
+
+.ef-status-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* 窄窗口 / 小弹窗：右栏折到表单下面并排成两列键值，表单两列字段展开；
+   再窄就全部单列，不出现横向挤压 */
+@container (max-width: 720px) {
+  .ef-cols {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .ef-meta {
+    position: static;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 18px;
+  }
+
+  .ef-meta-head {
+    grid-column: 1 / -1;
+  }
+
+  .ef-meta .ef-kv {
+    border-top: 0;
+    padding: 6px 0;
+  }
+
+  .ef-meta .ef-kv:nth-child(n + 4) {
+    border-top: 1px solid color-mix(in srgb, var(--line-soft) 70%, transparent);
+  }
+}
+
+@container (max-width: 480px) {
+  .ef-grid-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ef-meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ef-meta .ef-kv:nth-child(n + 3) {
+    border-top: 1px solid color-mix(in srgb, var(--line-soft) 70%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ef-reset {
+    transition: none;
+  }
 }
 
 /* 搜索框搬进已安装页工具栏后收窄一点，别把右侧几个按钮挤掉 */
@@ -3312,8 +3661,9 @@ input[type='checkbox'] {
 }
 
 .omove button {
-  width: 22px;
-  height: 22px;
+  position: relative;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 1px solid var(--line);
   background: transparent;
@@ -3325,6 +3675,13 @@ input[type='checkbox'] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+/* 命中区上下各扩 4px（39px 的行高里放得下），横向不扩，免得两个箭头互相抢点击 */
+.omove button::after {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
 }
 
 .omove button:first-child {
@@ -3341,8 +3698,13 @@ input[type='checkbox'] {
   color: var(--text-1);
 }
 
+.omove button:active:not(:disabled) {
+  background: var(--line-soft);
+}
+
 .omove button:disabled {
   color: var(--text-3);
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
@@ -3622,18 +3984,12 @@ input[type='checkbox'] {
   gap: 14px;
 }
 
+/* 整张卡片不是点击目标（防止想看图却误跳到 N 网）：跳转只走右下角按钮，封面点开只放大看图 */
 .card {
   border: 1px solid var(--line);
   border-radius: 7px;
   overflow: hidden;
   background: var(--panel-2);
-  cursor: pointer;
-  transition: border-color 0.15s ease, transform 0.1s ease;
-}
-
-.card:hover {
-  border-color: var(--brass);
-  transform: translateY(-1px);
 }
 
 .card-cover {
@@ -3652,6 +4008,46 @@ input[type='checkbox'] {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: filter 0.14s ease;
+}
+
+/* 封面放大按钮：整块封面都是命中区，悬停/键盘聚焦时浮出放大镜角标；星标在它上面（z-index 2）照常能点 */
+.card-zoom {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: zoom-in;
+}
+
+.card-zoom:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: -2px;
+}
+
+.card-cover:has(.card-zoom:hover) img {
+  filter: brightness(1.08);
+}
+
+/* 卡片封面上的角标默认藏着，悬停/聚焦才出现，24 张卡片不会满屏都是小圆点 */
+.card-zoom .zoom-badge {
+  right: 8px;
+  bottom: 8px;
+  width: 22px;
+  height: 22px;
+  opacity: 0;
+  transform: scale(0.86);
+}
+
+.card-zoom:hover .zoom-badge,
+.card-zoom:focus-visible .zoom-badge {
+  opacity: 0.94;
+  transform: scale(1);
 }
 
 .card-ph {
@@ -3768,6 +4164,20 @@ input[type='checkbox'] {
   background: rgba(8, 10, 13, 0.72);
   backdrop-filter: blur(2px);
   pointer-events: none;
+  animation: drop-in 0.16s ease-out;
+}
+
+@keyframes drop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes drop-box-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
 }
 
 .drop-box {
@@ -3777,6 +4187,7 @@ input[type='checkbox'] {
   border: 2px dashed var(--brass);
   border-radius: 7px;
   background: color-mix(in srgb, var(--brass) 8%, transparent);
+  animation: drop-box-in 0.2s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .drop-ic {
@@ -3805,7 +4216,8 @@ input[type='checkbox'] {
 .lightbox {
   position: fixed;
   inset: 0;
-  z-index: 40;
+  /* 盖过 AppDialog 的 .ui-mask（2000）：弹窗里点图标放大的灯箱要显示在弹窗之上 */
+  z-index: 3000;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3816,6 +4228,20 @@ input[type='checkbox'] {
   backdrop-filter: blur(6px);
   cursor: zoom-out;
   overflow: auto;
+}
+
+/* 遮罩只做淡入淡出；图片本体由 openLightbox 里的 WAAPI 从被点缩略图的位置放大出来（FLIP） */
+.lightbox-enter-active {
+  transition: opacity 0.2s ease-out;
+}
+
+.lightbox-leave-active {
+  transition: opacity 0.12s ease-in;
+}
+
+.lightbox-enter-from,
+.lightbox-leave-to {
+  opacity: 0;
 }
 
 .lightbox img {
@@ -3892,6 +4318,59 @@ input[type='checkbox'] {
 .card-dl {
   padding: 2px 8px;
   font-size: 11px;
+}
+
+/* 卡片右下角的「N 网」按钮：和「下载」并排，悬停有提示，按下有反馈。
+   卡片够宽时带文字标签，窄到放不下时（容器查询）自动收成纯图标，避免把统计数字挤出去 */
+.card-nexus {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 24px;
+  margin: 0;
+  padding: 0 7px;
+  border: 1px solid var(--line-soft);
+  border-radius: 5px;
+  background: var(--panel-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease,
+    transform 0.08s ease;
+}
+
+.card-nexus:hover {
+  border-color: color-mix(in srgb, var(--brass) 55%, var(--line-soft));
+  background: var(--hover);
+  color: var(--brass-2);
+}
+
+.card-nexus:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--brass) 70%, transparent);
+  outline-offset: 1px;
+}
+
+.card {
+  container-type: inline-size;
+}
+
+@container (max-width: 286px) {
+  .card-nexus {
+    width: 26px;
+    padding: 0;
+  }
+
+  .card-nexus-label {
+    display: none;
+  }
 }
 
 /* 下拉贴在卡片底部，卡片本身 overflow:hidden，所以用 absolute 定位在卡片内 */
@@ -3985,7 +4464,7 @@ input[type='checkbox'] {
   padding: 0 4px;
   border-radius: 4px;
   background: var(--brass);
-  color: #1a1c20;
+  color: var(--on-brass);
   font-size: 10.5px;
   line-height: 16px;
   text-align: center;
@@ -4135,6 +4614,33 @@ input[type='checkbox'] {
 
 .diag-group {
   margin-bottom: 18px;
+  scroll-margin-top: 14px;
+}
+
+/* 诊断项按钮定位到本页底部的「社区规则检查」时，外圈描边呼吸三下。
+   用 outline 而不是 border/padding，避免高亮时把下面的内容顶位移 */
+.diag-group.flash {
+  border-radius: 8px;
+  outline: 2px solid transparent;
+  outline-offset: 5px;
+  animation: diag-flash 0.85s ease-in-out 3;
+}
+
+@keyframes diag-flash {
+  0%,
+  100% {
+    outline-color: transparent;
+  }
+  50% {
+    outline-color: var(--brass);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .diag-group.flash {
+    animation: none;
+    outline-color: var(--brass);
+  }
 }
 
 /* 日志分组走 AppPanel 组件，间距单独给；标题字重由面板统一控制 */
@@ -4579,11 +5085,16 @@ input[type='checkbox'] {
 .order-state-btn:hover:not(:disabled) {
   color: var(--fg);
   border-color: var(--brass);
+  background: var(--hover);
+}
+
+.order-state-btn:active:not(:disabled) {
+  background: var(--panel-2);
 }
 
 .order-state-btn:disabled {
   opacity: 0.45;
-  cursor: default;
+  cursor: not-allowed;
 }
 
 /* 移动到指定位置：候选目标列表 */
@@ -4795,6 +5306,7 @@ input[type='checkbox'] {
 }
 
 .tag-x {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -4808,6 +5320,13 @@ input[type='checkbox'] {
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
+}
+
+/* 视觉 15×15，命中区扩到 23×23（HIG 最小 20×20），不撑大标签本身 */
+.tag-x::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
 }
 
 .tag-x:hover {
@@ -4934,6 +5453,17 @@ input[type='checkbox'] {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  /* 菜单从点出来的锚点（左上角）轻轻展开：4% 的缩放 + 淡入，120ms，不做弹跳
+     （emil-apple-design › 空间一致性：从触发源出现） */
+  transform-origin: 0 0;
+  animation: ctx-in 0.12s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes ctx-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
 }
 
 /* 二级菜单：叠在主菜单之上另开一层，贴触发项右侧悬停弹出。
@@ -5284,7 +5814,7 @@ input[type='checkbox'] {
   place-items: center;
   border-radius: 7px;
   background: var(--brass);
-  color: #12151a;
+  color: var(--on-brass);
   font-family: Georgia, 'Times New Roman', serif;
   font-size: 20px;
   font-weight: 800;
@@ -5415,8 +5945,9 @@ input[type='checkbox'] {
   padding: 0 3px;
   border-radius: 7px;
   background: var(--brass);
-  color: #14171a;
-  font-size: 9.5px;
+  color: var(--on-brass);
+  /* 原来是 9.5px，低于桌面端 10px 下限 */
+  font-size: 10px;
   font-weight: 700;
   line-height: 14px;
   text-align: center;
@@ -5607,7 +6138,8 @@ input[type='checkbox'] {
   position: absolute;
   top: -4px;
   right: -5px;
-  font-size: 9px;
+  /* 桌面端字号下限 10px，原来是 9px */
+  font-size: 10px;
   color: var(--brass-2);
   text-shadow: 0 0 4px rgba(0, 0, 0, 0.7);
   display: inline-flex;
@@ -6088,4 +6620,637 @@ input[type='checkbox'] {
 
 .link-btn:hover {
   color: var(--text-1);
+}
+
+/* ---------------- 「搜到多条结果」清单 → 候选挑选（两步弹窗） ----------------
+   同一个弹窗里切换两步：清单整行可点进入候选；候选整行可点直接关联（HIG lists-and-tables.md › Best practices：
+   整行是一个命中区，不只让行尾那个小按钮可点）。两套行都补齐 hover / pressed / focus / disabled 四态。 */
+.ambig-wrap,
+.pick-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 清单不自己滚：整个弹窗正文只有一根滚动条（HIG modality.md：一个模态任务一块滚动区） */
+.ambig-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ambig-row {
+  width: 100%;
+  flex: 0 0 auto;
+  margin: 0;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  text-align: left;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+/* 整行就是一个按钮（序号 · 正文 · 去挑），悬停 / 按下反馈跟着整行走 */
+.ambig-row:has(.ambig-hit:hover) {
+  border-color: color-mix(in srgb, var(--brass) 65%, var(--line-soft));
+  background: var(--hover);
+}
+
+.ambig-row:has(.ambig-hit:active) {
+  background: var(--panel-2);
+}
+
+.ambig-hit {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border: none;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.08s ease;
+}
+
+.ambig-hit:active {
+  transform: translateY(1px);
+}
+
+.ambig-hit:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: -2px;
+}
+
+.ambig-idx {
+  flex: 0 0 auto;
+  min-width: 24px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  border: 1px solid var(--line-soft);
+  background: var(--panel-2);
+  color: var(--text-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 候选行的缩略图：和已安装页 .thumb 同一套铜色方块外观，没图时退回拼图占位 */
+.pick-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--brass-2);
+  border: 1px solid color-mix(in srgb, var(--brass) 28%, transparent);
+  background: linear-gradient(150deg, color-mix(in srgb, var(--brass) 16%, transparent), color-mix(in srgb, var(--brass) 4%, transparent));
+  overflow: hidden;
+}
+
+.pick-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* 图标按钮：点开灯箱放大看封面。悬停 / 键盘聚焦时描金边并在右下角浮出放大镜角标 */
+.zoom-btn {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: zoom-in;
+  transition: transform 0.08s ease;
+}
+
+.zoom-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.zoom-btn:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+}
+
+.zoom-btn:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.zoom-btn:hover:not(:disabled) .pick-icon {
+  border-color: var(--brass);
+  filter: brightness(1.12);
+}
+
+.zoom-badge {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--brass);
+  color: var(--on-brass);
+  border: 1px solid var(--elev);
+  pointer-events: none;
+  opacity: 0.86;
+  transform: scale(0.9);
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease;
+}
+
+.zoom-btn:hover:not(:disabled) .zoom-badge,
+.zoom-btn:focus-visible .zoom-badge {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.zoom-btn:disabled .zoom-badge {
+  opacity: 0.4;
+}
+
+.ambig-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ambig-folder {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 译名旁边挂一眼目录名：翻译是给人看的，真正对得上磁盘的还是这个目录 */
+.ambig-subline {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.ambig-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ambig-total {
+  flex: 0 0 auto;
+  color: var(--text-2);
+}
+
+/* 行尾「去挑 ›」：正文区可点的视觉提示，不单独做成按钮 —— 图标点开放大、正文点进去挑 */
+.ambig-go {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 6px 3px 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--brass-2);
+  white-space: nowrap;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.ambig-hit:hover .ambig-go {
+  background: color-mix(in srgb, var(--brass) 14%, transparent);
+  border-color: color-mix(in srgb, var(--brass) 45%, transparent);
+  color: var(--brass-2);
+}
+
+.ambig-foot {
+  margin-top: 10px;
+}
+
+.ambig-foot-count {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+/* ---------------- 「去挑」的候选列表 ----------------
+   每行：图标（点开放大，不改状态）· #编号 · 主名/原名/元信息（纯展示）·「关联」按钮（唯一关联入口，整行不可点，防误触）·「打开 N 网页面」。
+   重复占用单独标红。 */
+.pick-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-bottom: 8px;
+  min-height: 22px;
+}
+
+.pick-target {
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--line-soft);
+  background: var(--panel-2);
+  font-size: 11.5px;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pick-kw {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+/* 候选列表同样交给弹窗正文滚动，避免列表和正文两层滚动条叠在一起 */
+.pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 行本身不可点：只负责把图标、信息、两个按钮排成一行；没有任何整行 hover 高亮 */
+.pick-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 7px 8px 7px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    opacity 0.12s ease;
+}
+
+.pick-row.busy {
+  opacity: 0.55;
+}
+
+/* 正在保存的这一行不要被压暗：让人看到「关联中…」落在哪一条上 */
+.pick-row.saving {
+  opacity: 1;
+  border-color: var(--brass);
+}
+
+/* 主操作：唯一会写关联的按钮 */
+.pick-link {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 28px;
+  min-width: 68px;
+  padding: 0 8px 0 10px;
+  border: 1px solid color-mix(in srgb, var(--brass) 45%, var(--line-soft));
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--brass) 12%, transparent);
+  color: var(--brass-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease,
+    transform 0.08s ease;
+}
+
+.pick-link:hover:not(:disabled) {
+  border-color: var(--brass);
+  background: color-mix(in srgb, var(--brass) 20%, transparent);
+  color: var(--text);
+}
+
+.pick-link:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.pick-link:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 1px;
+}
+
+.pick-link:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 正在关联的那一条：按钮保持清晰，看得到「关联中…」落在哪 */
+.pick-row.saving .pick-link:disabled {
+  opacity: 1;
+  border-color: var(--brass);
+}
+
+/* 次要操作：外观和行内其它控件区分开，不和主操作抢注意力 */
+.pick-ext {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--line-soft);
+  border-radius: 5px;
+  background: var(--panel-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease,
+    transform 0.08s ease;
+}
+
+.pick-ext:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--brass) 55%, var(--line-soft));
+  background: var(--hover);
+  color: var(--text);
+}
+
+.pick-ext:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.pick-ext:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 1px;
+}
+
+.pick-ext:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pick-icon {
+  width: 36px;
+  height: 36px;
+}
+
+.pick-id {
+  flex: 0 0 auto;
+  min-width: 44px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line-soft);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 11px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.pick-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pick-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  word-break: break-word;
+}
+
+/* 中文界面同时给出翻译前的原名：比译名小一号、颜色退后，N 网上长什么样一眼对得上 */
+.pick-orig {
+  font-size: 11.5px;
+  color: var(--text-3);
+  word-break: break-word;
+}
+
+.pick-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 5px;
+  font-size: 11.5px;
+  color: var(--text-3);
+  word-break: break-word;
+}
+
+.pick-dot {
+  color: var(--text-disabled);
+}
+
+.pick-used {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--danger-text);
+}
+
+.pick-row.occupied .pick-id {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  color: var(--danger-text);
+}
+
+/* 已占用的行不再用暖色强调「关联」，按钮回到中性描边 */
+.pick-row.occupied:not(.saving) .pick-link {
+  border-color: var(--line-soft);
+  background: var(--panel-2);
+  color: var(--text-2);
+}
+
+.pick-row.occupied .pick-link:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--brass) 45%, var(--line-soft));
+  background: var(--hover);
+  color: var(--text);
+}
+
+.pick-inline-err {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger-text);
+  font-size: 12px;
+}
+
+.pick-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 92px;
+  padding: 16px 12px;
+  border: 1px dashed var(--line-soft);
+  border-radius: 6px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-3);
+  text-align: center;
+}
+
+.pick-err {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--line-soft));
+  color: var(--danger-text);
+}
+
+/* 加载态的小转圈；「减弱动态效果」由文末全局 media 规则一刀切掉 */
+.pick-spin {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--brass) 30%, transparent);
+  border-top-color: var(--brass);
+  animation: pick-spin 0.8s linear infinite;
+}
+
+@keyframes pick-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 两步切换：轻微淡入上移，120ms。只在切步骤时发生，不用于高频交互（HIG motion.md） */
+.pick-step-enter-active,
+.pick-step-leave-active {
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease;
+}
+
+.pick-step-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.pick-step-leave-to {
+  opacity: 0;
+}
+
+/* ---------------- 系统辅助设置的响应 ----------------
+   依据 HIG：
+   - accessibility.md › Vision：「如果应用默认达不到建议对比度，
+     至少在系统打开「提高对比度」时提供一套更高对比的配色」
+   - accessibility.md › Motion：尊重系统的「减弱动态效果」
+   - forced-colors（Windows 高对比主题）：系统接管配色，自定义背景要让位 */
+
+@media (prefers-reduced-motion: reduce) {
+  /* 兜底覆盖全部动画，不逐个 keyframes 打补丁，避免新增动画漏掉 */
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* 系统开了「减弱透明度」（Windows：设置 › 辅助功能 › 视觉效果 › 透明效果 关）：
+   把毛玻璃表面换成实底、去掉 backdrop-filter，保证可读（emil-apple-design › Reduced motion & accessibility） */
+@media (prefers-reduced-transparency: reduce) {
+  .app[data-bg='on'] .titlebar,
+  .app[data-bg='on'] .rail {
+    background: var(--bg);
+    backdrop-filter: none;
+  }
+
+  .app[data-bg='on'] .main {
+    background: var(--bg);
+  }
+
+  .lightbox {
+    background: rgba(6, 8, 11, 0.98);
+    backdrop-filter: none;
+  }
+
+  .drop-mask {
+    background: rgba(8, 10, 13, 0.94);
+    backdrop-filter: none;
+  }
+
+  /* 角标/菜单这类本身已是实底的浮层保持不动，只处理半透明材质 */
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --text-3: var(--text-2);
+    --text-disabled: var(--text-3);
+  }
+
+  /* 提高对比度时把分隔线也加深，否则面板之间糊成一片 */
+  .card,
+  .row,
+  .item,
+  .panel {
+    border-color: color-mix(in srgb, var(--text-2) 45%, transparent);
+  }
+
+  /* 用户开了提高对比度，半透明黑幕反而妨碍辨认底下的内容 */
+  .backdrop {
+    display: none !important;
+  }
+
+  :focus-visible {
+    outline-width: 3px !important;
+  }
+}
+
+@media (forced-colors: active) {
+  /* 高对比模式下不要用自定义色，交给系统色板 */
+  .backdrop {
+    display: none !important;
+  }
+
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
+  }
+
+  .rail-item.active,
+  .seg-btn.active,
+  .th-sort.on {
+    border: 1px solid Highlight;
+  }
 }

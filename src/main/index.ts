@@ -4,7 +4,7 @@
  * 职责边界：所有文件系统操作、路径判断、写盘都在这里；
  * 渲染进程只拿到 JSON，拿不到 fs，也拿不到游戏路径以外的任何东西。
  */
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, shell, Tray } from 'electron';
 import { mkdir, readFile, readdir, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { basename, dirname, extname, join, parse, resolve } from 'node:path';
@@ -38,6 +38,16 @@ import {
 import { autoSortMods } from '../core/autoOrder.ts';
 import { isMovePosition, moveMods, type MovePosition } from '../core/moveMods.ts';
 import { activeRules, mandatoryHead, orderPairs, parseRules, ruleFindings, setActiveRules, type DarktideRules } from '../core/modRules.ts';
+import {
+  EMPTY_RULES_UPDATE_STATE,
+  fetchUpstreamRules,
+  gameStampOf,
+  isNewerRulesVersion,
+  isRulesUpdateDue,
+  parseRulesUpdateState,
+  type RulesUpdateState,
+} from '../core/rulesUpdate.ts';
+import { buildRuleFeedbackUrl } from '../core/ruleFeedback.ts';
 import { isSafeFolderName, probeGame, readModInfo, scanMods } from '../core/scanMods.ts';
 import { looksLikeGameDir } from '../core/gameDirectory.ts';
 import { checkDependencies, dependencyMapOf } from '../core/deps.ts';
@@ -94,16 +104,24 @@ import {
   removeTagEverywhere,
   renameTagEverywhere,
 } from '../core/tagGroups.ts';
-import { toSearchQuery } from '../core/searchQuery.ts';
+import { camelFallbackKeywords, toSearchQuery } from '../core/searchQuery.ts';
 import { decideAutoLink, searchNameFor } from '../core/autoLink.ts';
+import { sanitizeUpdateCache, type UpdateCache } from '../core/updateCache.ts';
 import { modIdFromHomepage, modPageUrl, parseModIdInput } from '../core/nexusLink.ts';
 import { applyOverride, isEmptyOverride, normalizeOverride, OVERRIDE_FIELDS, type ModOverride } from '../core/overrides.ts';
 import { parseModDatabase, type ModDbEntry } from '../core/modDb.ts';
-import { mergeNetDetail, netDetailFromNexus, netDetailUsable, type ModNetDetail } from '../core/netDetail.ts';
+import {
+  mergeNetDetail,
+  netDetailFromCandidate,
+  netDetailFromNexus,
+  netDetailUsable,
+  type ModNetDetail,
+} from '../core/netDetail.ts';
 import {
   dtkitPatchArgs,
   parseSteamAppId,
   PATCH_TOOL_CANDIDATES,
+  planGameLaunch,
   planModToggle,
   SKIP_LAUNCHER_ARGS,
   steamLaunchUrl,
@@ -140,6 +158,8 @@ interface Settings {
    * 免费账号每小时只有 2500 次，天天开应用很快就吃掉。要查点工具栏的按钮。
    */
   checkUpdateOnStart: boolean;
+  /** 启动 / 游戏更新 / 满 24 小时自动检查社区规则包（规则表运行时从上游拉取，不随包分发） */
+  rulesAutoUpdate: boolean;
   /**
    * 翻译：engine 决定走哪条路 —— offline 在本机 CPU 上跑模型，不联网不花钱；
    * youdao 走有道智云，质量更好但要密钥、按次计费、受 QPS 限制。
@@ -203,6 +223,8 @@ const DEFAULT_SETTINGS: Settings = {
   autoEnable: true,
   // 默认不在启动时自动查更新：一次启动就是几十次 Nexus 请求
   checkUpdateOnStart: false,
+  // 默认自动检查社区规则包：它关系游戏能否正常启动，而且每 24 小时最多一次请求
+  rulesAutoUpdate: true,
   // 默认走离线：免费、不需要密钥、不上传任何东西。想换有道在翻译中心切
   translate: { appKey: '', appSecret: '', enabled: true, names: true, engine: 'offline' },
   trayOnClose: false,
@@ -254,7 +276,7 @@ function describeError(err: unknown): string {
   return typeof err === 'string' ? err : '未知错误';
 }
 
-// ---------- 社区规则包（用户自己导入，不随程序分发） ----------
+// ---------- 社区规则包（运行时从上游读取，不随程序分发） ----------
 
 /** 本机规则包：解析后的规则表 + 来源信息 */
 interface RulesStore {
@@ -264,27 +286,65 @@ interface RulesStore {
   rules: DarktideRules;
 }
 
-const rulesFile = (): string => join(app.getPath('userData'), 'community-rules.json');
-let rulesStoreCache: RulesStore | null | undefined;
-
-/**
- * 上游数据文件的页面地址：社区规则表、模组中文名库都在同一个上游目录里。
- * 白名单键，别的值一律不认 —— 免得这个 IPC 被当成「打开任意网址」的通道。
- */
-const DATA_SOURCE_URLS: Record<string, string> = {
-  rules: 'https://github.com/xsSplater/Darktide-Servo-Modquisitor-2/blob/main/SortingRules_and_ModDatabase/mandatory_obsolete_incompatible_dependencies.json',
-  modDb: 'https://github.com/xsSplater/Darktide-Servo-Modquisitor-2/blob/main/SortingRules_and_ModDatabase/mod_database.json',
-};
-
-/** 界面上要显示的状态：导没导入、版本、各类规则条数 */
-function rulesStatusOf(store: RulesStore | null): {
+interface RulesStatusPayload {
   ok: true;
   imported: boolean;
   version: string;
   importedAt: number;
   source: string;
   counts: { obsolete: number; mandatory: number; orderRules: number; conflicts: number; dependencies: number };
-} {
+  /** 上次成功检查上游的时间；0 表示还没查过 */
+  lastCheckedAt: number;
+  /** 上次查到的上游版本（可能比本地旧或相同） */
+  latestVersion: string;
+  /** 上游是否已经有比本机更新的版本还没装上（正常自动更新后会立刻装好） */
+  updateAvailable: boolean;
+}
+
+interface RulesCheckUpdateResult {
+  ok: boolean;
+  /** 自动检查被 24 小时节流 / 开关挡住，没发请求 */
+  skipped?: boolean;
+  /** 这次真的把新规则写到本机了 */
+  updated?: boolean;
+  /** 查过且本地已经是最新（或本地比上游还新） */
+  upToDate?: boolean;
+  previousVersion?: string;
+  message?: string;
+  status: RulesStatusPayload;
+}
+
+const rulesFile = (): string => join(app.getPath('userData'), 'community-rules.json');
+const rulesUpdateStateFile = (): string => join(app.getPath('userData'), 'rules-update-state.json');
+let rulesStoreCache: RulesStore | null | undefined;
+let rulesUpdateStateCache: RulesUpdateState | null = null;
+let rulesUpdateInFlight: Promise<RulesCheckUpdateResult> | null = null;
+/**
+ * 走 Electron 的 Chromium 网络栈，不用 Node 自带的 undici fetch：
+ * Node 只信它内置的根证书，本机代理（如 SteamTools / 公司代理）换过证书时会报
+ * UNABLE_TO_VERIFY_LEAF_SIGNATURE；Chromium 会读系统证书库和系统代理设置。
+ */
+const rulesNetFetch: typeof fetch = (input, init) =>
+  net.fetch(
+    typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url,
+    init as Parameters<typeof net.fetch>[1],
+  ) as Promise<Response>;
+
+/**
+ * 上游数据文件的页面地址：社区规则表、模组中文名库都在同一个上游目录里。
+ * 白名单键，别的值一律不认 —— 免得这个 IPC 被当成「打开任意网址」的通道。
+ * 自动更新走 rulesUpdate.ts 里的 raw URL，不经过浏览器下载页。
+ */
+const DATA_SOURCE_URLS: Record<string, string> = {
+  rules: 'https://github.com/xsSplater/Darktide-Servo-Modquisitor-2/blob/main/SortingRules_and_ModDatabase/mandatory_obsolete_incompatible_dependencies.json',
+  modDb: 'https://github.com/xsSplater/Darktide-Servo-Modquisitor-2/blob/main/SortingRules_and_ModDatabase/mod_database.json',
+};
+
+/** 界面上要显示的状态：导没导入、版本、各类规则条数、上次检查时间 */
+function rulesStatusOf(
+  store: RulesStore | null,
+  state: RulesUpdateState = EMPTY_RULES_UPDATE_STATE,
+): RulesStatusPayload {
   if (!store) {
     return {
       ok: true,
@@ -293,6 +353,9 @@ function rulesStatusOf(store: RulesStore | null): {
       importedAt: 0,
       source: '',
       counts: { obsolete: 0, mandatory: 0, orderRules: 0, conflicts: 0, dependencies: 0 },
+      lastCheckedAt: state.lastCheckedAt,
+      latestVersion: state.latestVersion,
+      updateAvailable: false,
     };
   }
   const r = store.rules;
@@ -309,7 +372,38 @@ function rulesStatusOf(store: RulesStore | null): {
       conflicts: r.incompatible_pairs.length,
       dependencies: r.dependencies.length,
     },
+    lastCheckedAt: state.lastCheckedAt,
+    latestVersion: state.latestVersion,
+    updateAvailable: Boolean(state.latestVersion && isNewerRulesVersion(state.latestVersion, store.version)),
   };
+}
+
+async function loadRulesUpdateState(): Promise<RulesUpdateState> {
+  if (rulesUpdateStateCache) return rulesUpdateStateCache;
+  const raw = await readTextFile(rulesUpdateStateFile());
+  if (!raw) {
+    rulesUpdateStateCache = { ...EMPTY_RULES_UPDATE_STATE };
+    return rulesUpdateStateCache;
+  }
+  try {
+    rulesUpdateStateCache = parseRulesUpdateState(JSON.parse(raw));
+  } catch {
+    // 状态文件坏了只影响节流 / ETag，不影响本机规则本身
+    rulesUpdateStateCache = { ...EMPTY_RULES_UPDATE_STATE };
+  }
+  return rulesUpdateStateCache;
+}
+
+async function saveRulesUpdateState(next: RulesUpdateState): Promise<void> {
+  await writeFileAtomic(rulesUpdateStateFile(), JSON.stringify(next, null, 2), { backup: false });
+  rulesUpdateStateCache = next;
+}
+
+/** Darktide.exe 的 mtime+size 指纹；游戏更新后二进制时间与大小会变，用来触发规则检查 */
+async function gameStampFor(gamePath: string): Promise<string> {
+  if (!gamePath) return '';
+  const info = await stat(join(gamePath, 'binaries', 'Darktide.exe')).catch(() => null);
+  return gameStampOf(info);
 }
 
 /**
@@ -351,6 +445,113 @@ async function loadRulesStore(): Promise<RulesStore | null> {
   }
 }
 
+/**
+ * 检查并更新社区规则包。
+ *
+ * 手动 force 检查不看节流；自动检查要同时满足：开关开着、距上次成功检查满 24 小时
+ * 或 Darktide.exe 指纹变化。网络 / 解析 / 写盘任何一步失败都不覆盖旧规则。
+ */
+async function runRulesUpdate(auto: boolean): Promise<RulesCheckUpdateResult> {
+  const settings = await loadSettings();
+  const store = await loadRulesStore();
+  const state = await loadRulesUpdateState();
+  const gameStamp = await gameStampFor(settings.gamePath);
+  const now = Date.now();
+
+  if (auto) {
+    if (!settings.rulesAutoUpdate) {
+      return { ok: true, skipped: true, status: rulesStatusOf(store, state) };
+    }
+    if (!isRulesUpdateDue(state, gameStamp, now)) {
+      return { ok: true, skipped: true, status: rulesStatusOf(store, state) };
+    }
+  }
+
+  // 只有本地规则版本和上次拉到的版本一致时才带 ETag：否则可能拿到 304 却错过手动导入的旧版
+  const conditional = Boolean(store && state.etag && state.latestVersion && state.latestVersion === store.version);
+  const fetched = await fetchUpstreamRules({
+    fetchImpl: rulesNetFetch,
+    userAgent: `darktide-forge/${app.getVersion()}`,
+    etag: conditional ? state.etag : '',
+    lastModified: conditional ? state.lastModified : '',
+  });
+
+  if (!fetched.ok) {
+    logWarn('检查规则包更新失败', { message: fetched.message, auto });
+    return { ok: false, message: fetched.message, status: rulesStatusOf(store, state) };
+  }
+
+  const baseState: RulesUpdateState = { ...state, lastCheckedAt: now, gameStamp };
+  const persistState = async (next: RulesUpdateState): Promise<void> => {
+    try {
+      await saveRulesUpdateState(next);
+    } catch (err) {
+      logWarn('保存规则检查状态失败', { error: describeError(err) });
+    }
+  };
+
+  if (fetched.notModified) {
+    const nextState = store ? { ...baseState, latestVersion: store.version } : baseState;
+    await persistState(nextState);
+    logInfo('规则包检查：已是最新（304）', { version: store?.version ?? '', auto });
+    return { ok: true, updated: false, upToDate: true, status: rulesStatusOf(store, nextState) };
+  }
+
+  const remote = fetched.rules;
+  const currentVersion = store?.version ?? '';
+  const nextStateWithMeta: RulesUpdateState = {
+    ...baseState,
+    etag: fetched.etag,
+    lastModified: fetched.lastModified,
+    latestVersion: remote.version,
+  };
+
+  if (!isNewerRulesVersion(remote.version, currentVersion)) {
+    await persistState(nextStateWithMeta);
+    logInfo('规则包检查：已是最新', { local: currentVersion, remote: remote.version, auto });
+    return { ok: true, updated: false, upToDate: true, status: rulesStatusOf(store, nextStateWithMeta) };
+  }
+
+  const nextStore: RulesStore = {
+    version: remote.version,
+    importedAt: now,
+    source: 'Servo-Modquisitor',
+    rules: remote,
+  };
+  try {
+    await writeFileAtomic(rulesFile(), JSON.stringify(nextStore));
+  } catch (err) {
+    const message = `写入规则包失败：${describeError(err)}`;
+    logError('写入规则包失败', { message });
+    return { ok: false, message, status: rulesStatusOf(store, state) };
+  }
+  rulesStoreCache = nextStore;
+  setActiveRules(nextStore.rules);
+  await persistState(nextStateWithMeta);
+  logInfo('规则包已更新', {
+    previous: currentVersion,
+    version: nextStore.version,
+    obsolete: remote.obsolete_mods.length,
+    orderRules: remote.load_order.length,
+    conflicts: remote.incompatible_pairs.length,
+    auto,
+  });
+  return {
+    ok: true,
+    updated: true,
+    previousVersion: currentVersion,
+    status: rulesStatusOf(nextStore, nextStateWithMeta),
+  };
+}
+
+function checkRulesUpdate(auto: boolean): Promise<RulesCheckUpdateResult> {
+  if (rulesUpdateInFlight) return rulesUpdateInFlight;
+  rulesUpdateInFlight = runRulesUpdate(auto).finally(() => {
+    rulesUpdateInFlight = null;
+  });
+  return rulesUpdateInFlight;
+}
+
 async function loadSettings(): Promise<Settings> {
   // 已缓存也要同步一次语言：主进程里托盘菜单、确认框的文字靠它决定，
   // 而这个函数在启动流程里被调用的时机并不固定（托盘可能早于语言切换）
@@ -385,6 +586,8 @@ async function loadSettings(): Promise<Settings> {
       skipLauncher: parsed.skipLauncher === true,
       // 老配置里没有这一项：按「不自动查」处理，想开在设置里打开
       checkUpdateOnStart: parsed.checkUpdateOnStart === true,
+      // 老配置里没有这一项：社区规则默认自动检查更新，不想自动拉可以在设置里关掉
+      rulesAutoUpdate: parsed.rulesAutoUpdate !== false,
       toastPos: ['br', 'bl', 'tr', 'tl'].includes(parsed.toastPos as string)
         ? (parsed.toastPos as Settings['toastPos'])
         : 'br',
@@ -1014,8 +1217,38 @@ interface ModLink {
   auto?: boolean;
 }
 
+/**
+ * 「去挑」里的一行候选。
+ *
+ * 只带用户能用来分辨的信息：名字、作者、版本、下载量、更新时间。
+ * usedBy 是这个编号已经绑在哪个目录上 —— 挑重了不拦，但得让人看见。
+ */
+export interface LinkCandidate {
+  modId: number;
+  name: string;
+  author: string | null;
+  /** N 网简介；点「关联」时直接写进详情缓存，省掉再按编号查一次 */
+  summary: string | null;
+  version: string | null;
+  downloads: number;
+  updatedAt: string | null;
+  usedBy: string | null;
+  /** N 网封面地址；搜索接口本来就带了这个字段，顺手给界面当 icon 用，不额外发请求 */
+  pictureUrl: string | null;
+}
+
 function modLinksFile(): string {
   return join(app.getPath('userData'), 'mod-links.json');
+}
+
+/**
+ * 上次全量检查更新的快照。
+ *
+ * 单独一个文件、不塞进 settings：它是「算出来的结果」而不是「用户的配置」，
+ * 坏了就丢掉重算，不该连累设置项一起作废。
+ */
+function updateCacheFile(): string {
+  return join(app.getPath('userData'), 'update-cache.json');
 }
 
 let modLinks: Map<string, ModLink> | null = null;
@@ -1057,6 +1290,67 @@ async function saveModLinks(): Promise<void> {
 async function linkedModId(folder: string): Promise<number | null> {
   const links = await loadModLinks();
   return links.get(folder)?.modId ?? null;
+}
+
+/* ---------------- 待挑清单（搜到多条结果、等用户自己选的那些） ----------------
+ * 这份清单以前只活在界面的内存里：一旦关掉弹窗（或者误点遮罩），就再也打不开了，
+ * 想重新拿回这张表只能再点一次「补全 N 网链接」，白烧一轮配额。
+ * 所以落到 userData：算出来就存，某个目录关联好了就划掉，重启后照样能接着挑。
+ */
+interface PendingPick {
+  folder: string;
+  total: number;
+}
+
+function pendingPicksFile(): string {
+  return join(app.getPath('userData'), 'auto-link-picks.json');
+}
+
+async function readPendingPicks(): Promise<{ at: number; items: PendingPick[] }> {
+  const raw = await readTextFile(pendingPicksFile());
+  if (!raw) return { at: 0, items: [] };
+  try {
+    const parsed = JSON.parse(raw) as { at?: unknown; items?: unknown };
+    const items: PendingPick[] = [];
+    if (Array.isArray(parsed.items)) {
+      for (const value of parsed.items) {
+        const item = value as { folder?: unknown; total?: unknown };
+        const folder = typeof item?.folder === 'string' ? item.folder.trim() : '';
+        // 坏行只丢自己：目录名不合法、条数不是正整数的都不认
+        if (!isSafeFolderName(folder)) continue;
+        const total = Number(item?.total);
+        if (!Number.isSafeInteger(total) || total <= 0) continue;
+        items.push({ folder, total });
+      }
+    }
+    return { at: typeof parsed.at === 'number' ? parsed.at : 0, items };
+  } catch {
+    return { at: 0, items: [] };
+  }
+}
+
+/** 合并保存：新算出来的结论覆盖同名目录，已经关联好的目录顺手划掉 */
+async function savePendingPicks(items: PendingPick[]): Promise<void> {
+  const links = await loadModLinks();
+  const merged = new Map<string, number>();
+  for (const item of (await readPendingPicks()).items) {
+    if (links.has(item.folder)) continue;
+    merged.set(item.folder, item.total);
+  }
+  for (const item of items) {
+    if (links.has(item.folder)) continue;
+    merged.set(item.folder, item.total);
+  }
+  const payload = { at: Date.now(), items: [...merged.entries()].map(([folder, total]) => ({ folder, total })) };
+  await writeFileAtomic(pendingPicksFile(), JSON.stringify(payload, null, 2));
+}
+
+async function removePendingPick(folder: string): Promise<void> {
+  const { at, items } = await readPendingPicks();
+  const left = items.filter((item) => item.folder !== folder);
+  if (left.length === items.length) return;
+  const payload = { at, items: left };
+  await writeFileAtomic(pendingPicksFile(), JSON.stringify(payload, null, 2));
 }
 
 /* ---------------- N 网详情（名字 / 作者 / 简介） ----------------
@@ -1181,14 +1475,37 @@ async function autoLinkMissing(folders: string[] | null): Promise<AutoLinkSummar
       continue;
     }
     // 一次装 10 个也不会把配额打爆：命中 1 条才是常态，count 取小一点省流量
-    const res = await nexusGraphql(buildModSearchQuery({ keyword, count: 5 }), apiKey);
+    let res = await nexusGraphql(buildModSearchQuery({ keyword, count: 5 }), apiKey);
+    let usedKeyword = keyword;
+    /**
+     * 驼峰名先按原样搜，零结果再拆词重试一次（issue #2 第 2 条）。
+     *
+     * `InventoryInspect` 这种名字在 N 网上搜不到，拆成 `Inventory Inspect` 才有结果。
+     * 只在「零结果」时才拆：反过来（先拆）会让本来一次命中的名字多绕一趟，
+     * 也更容易搜出一堆同名结果，反而把自动关联变少。
+     * 判定规则一个字都没放松：拆完仍然要「只有唯一命中」才写进 mod-links.json。
+     */
+    if (res.ok && totalCountOf(res.data) === 0) {
+      /**
+       * 备用关键词可能有多个（`FXlimiter` 既可能读成 `F Xlimiter` 也可能读成 `FX limiter`），
+       * 按顺序试，第一个搜出结果的就用它；全都没有结果就跟以前一样当作零结果。
+       */
+      for (const fallback of camelFallbackKeywords(keyword)) {
+        const retry = await nexusGraphql(buildModSearchQuery({ keyword: fallback, count: 5 }), apiKey);
+        if (!retry.ok) continue;
+        logInfo(`自动关联按驼峰拆词重搜 ${mod.folder}`, { from: keyword, to: fallback });
+        res = retry;
+        usedKeyword = fallback;
+        if (totalCountOf(retry.data) > 0) break;
+      }
+    }
     if (!res.ok) {
       summary.failed += 1;
-      logWarn(`自动关联失败 ${mod.folder}`, { keyword, error: res.error ?? '未说明' });
+      logWarn(`自动关联失败 ${mod.folder}`, { keyword: usedKeyword, error: res.error ?? '未说明' });
       continue;
     }
     const nodes = parseModSearch(res.data).map((n) => ({ modId: n.id, name: n.name }));
-    const decision = decideAutoLink(keyword, totalCountOf(res.data), nodes);
+    const decision = decideAutoLink(usedKeyword, totalCountOf(res.data), nodes);
     if (decision.link) {
       links.set(mod.folder, {
         modId: decision.link.modId,
@@ -1198,20 +1515,24 @@ async function autoLinkMissing(folders: string[] | null): Promise<AutoLinkSummar
       });
       changed = true;
       summary.linked.push({ folder: mod.folder, modId: decision.link.modId, name: decision.link.name });
-      logInfo(`已自动关联 ${mod.folder} → #${decision.link.modId} ${decision.link.name}`, { keyword });
+      logInfo(`已自动关联 ${mod.folder} → #${decision.link.modId} ${decision.link.name}`, { keyword: usedKeyword });
     } else {
       if (decision.outcome === 'ambiguous') summary.ambiguous.push({ folder: mod.folder, total: decision.total });
       else summary.skipped += 1;
-      logInfo(`自动关联跳过 ${mod.folder}`, { keyword, reason: decision.reason });
+      logInfo(`自动关联跳过 ${mod.folder}`, { keyword: usedKeyword, reason: decision.reason });
     }
   }
 
   if (changed) await saveModLinks();
+  // 点到具体目录名：只说「N 个模组搜到多条结果」，用户还得逐个翻找是哪个（issue #2 第 1 条）
+  const ambigNames = summary.ambiguous.slice(0, 3).map((item) => item.folder).join('、');
   summary.message = summary.linked.length
     ? `自动关联了 ${summary.linked.length} 个模组`
     : summary.ambiguous.length
-      ? `${summary.ambiguous.length} 个模组搜到多条结果，已留空等你挑`
+      ? `${summary.ambiguous.length} 个模组搜到多条结果，已留空等你挑：${ambigNames}${summary.ambiguous.length > 3 ? ' 等' : ''}`
       : '没有可自动关联的模组';
+  // 落一份待挑清单：弹窗关掉、程序重启都还能接着挑（见 pendingPicksFile）
+  await savePendingPicks(summary.ambiguous);
   return summary;
 }
 
@@ -1584,11 +1905,14 @@ function registerIpc(): void {
     }
 
     /*
-     * 跳过启动器：不走 Steam 链接，自己起 exe 并把启动器那份参数补齐。
-     * 只影响本工具这个按钮，不改游戏文件、不改 Steam 配置；Steam 客户端仍要在运行，
-     * 游戏在线服务靠它。起不来就往下走，照旧用 Steam 链接兜底。
+     * 没勾「跳过启动器」时只走两条路：Steam 启动链接，或官方 launcher/Launcher.exe。
+     * 绝不退回无参数直启 Darktide.exe —— 那等于偷偷跳过启动器，参数不对还会登录后端报错。
      */
-    if (skipLauncher) {
+    const appIdText = await readFile(join(gamePath, 'binaries', 'steam_appid.txt'), 'utf8').catch(() => null);
+    const appId = parseSteamAppId(appIdText);
+    const plan = planGameLaunch({ skipLauncher, appId });
+
+    if (plan === 'direct-exe') {
       const binariesDir = join(gamePath, 'binaries');
       try {
         const child = spawn(exe, SKIP_LAUNCHER_ARGS, { cwd: binariesDir, detached: true, stdio: 'ignore' });
@@ -1598,31 +1922,41 @@ function registerIpc(): void {
         logInfo('启动游戏（跳过启动器）', { exe, argCount: SKIP_LAUNCHER_ARGS.length, patched: probe.hasBundlePatch });
         return { ok: true, via: 'exe', skippedLauncher: true, probe };
       } catch (err) {
-        logWarn('跳过启动器失败，改用 Steam 链接', { message: (err as Error).message });
+        logWarn('跳过启动器失败，改用官方启动路径', { message: (err as Error).message });
       }
     }
 
-    const appIdText = await readFile(join(gamePath, 'binaries', 'steam_appid.txt'), 'utf8').catch(() => null);
-    const appId = parseSteamAppId(appIdText);
     if (appId) {
       try {
         await shell.openExternal(steamLaunchUrl(appId));
         logInfo('启动游戏（Steam）', { appId, patched: probe.hasBundlePatch });
-        return { ok: true, via: 'steam', appId, probe };
+        return { ok: true, via: 'steam', appId, skippedLauncher: false, probe };
       } catch (err) {
-        logWarn('Steam 启动失败，改成直接启动 exe', { message: (err as Error).message });
+        logWarn('Steam 启动失败，改用官方启动器', { message: (err as Error).message });
       }
     }
 
-    // 直接起 exe：反斜杠路径交给 spawn 时不要经过 shell，避免空格被拆开
-    try {
-      const child = spawn(exe, [], { cwd: join(gamePath, 'binaries'), detached: true, stdio: 'ignore' });
-      child.unref();
-      logInfo('启动游戏（直启 exe）', { exe, patched: probe.hasBundlePatch });
-      return { ok: true, via: 'exe', probe };
-    } catch (err) {
-      return { ok: false, message: tm(`启动失败：${(err as Error).message}`, `Launch failed: ${(err as Error).message}`), probe };
+    const launcherExe = join(gamePath, 'launcher', 'Launcher.exe');
+    if (existsSync(launcherExe)) {
+      try {
+        const child = spawn(launcherExe, [], { cwd: dirname(launcherExe), detached: true, stdio: 'ignore' });
+        child.on('error', (err) => logWarn('启动官方启动器失败', { message: err.message }));
+        child.unref();
+        logInfo('启动游戏（官方启动器）', { exe: launcherExe, patched: probe.hasBundlePatch });
+        return { ok: true, via: 'exe', skippedLauncher: false, probe };
+      } catch (err) {
+        logWarn('启动官方启动器失败', { message: (err as Error).message });
+      }
     }
+
+    return {
+      ok: false,
+      message: tm(
+        '找不到 launcher/Launcher.exe，也没法通过 Steam 启动，稍后重试或取消勾选「跳过启动器」',
+        'launcher/Launcher.exe not found and Steam could not start the game. Try again later or uncheck “Skip launcher”.',
+      ),
+      probe,
+    };
   });
 
   /** 选一张本地图片当背景：缩到 2000px 宽存成 jpg，再转 data URI 给渲染层 */
@@ -1777,8 +2111,12 @@ function registerIpc(): void {
   /**
    * 关联 / 修改 / 解除。入参是用户原样输入的链接或编号，这里校验后只落规范地址。
    * 传空字符串表示解除关联（退回 info.json 里的 homepage，没有就彻底没链接）。
+   *
+   * seed 是「去挑」里选中那条候选自带的搜索数据（name / author / summary / version / pictureUrl）：
+   * 搜索时已经拿到，写关联时直接作为详情与封面缓存的种子，后续刷新不再按编号重查接口。
+   * 手填编号没有 seed，仍按旧逻辑清掉旧缓存、由下一次刷新补查。
    */
-  ipcMain.handle('links:set', async (_e, folder: string, input: string) => {
+  ipcMain.handle('links:set', async (_e, folder: string, input: string, seed?: unknown) => {
     const { gamePath } = await loadSettings();
     if (!gamePath) return { ok: false, message: '还没有设置游戏目录' };
     const safe = typeof folder === 'string' ? folder.trim() : '';
@@ -1809,10 +2147,23 @@ function registerIpc(): void {
     const dup = [...links.entries()].find(([other, link]) => other !== safe && link.modId === modId);
     links.set(safe, { modId, url: modPageUrl(modId), at: Date.now() });
     await saveModLinks();
-    // 「最后填的这个链接」说了算：旧链接缓存出来的名字/简介立刻作废，下一次刷新重查
+    // 这个目录已经定了，待挑清单里就不该再占一行
+    await removePendingPick(safe);
+    // 「最后填的这个链接」说了算：旧链接缓存出来的名字/简介立刻作废
     const cache = await loadNetMeta();
-    if (cache.delete(safe)) scheduleNetMetaSave();
-    logInfo('关联 N 网', { folder: safe, modId });
+    const seeded = netDetailFromCandidate(seed, modId);
+    if (seeded) {
+      // 候选数据已经带齐详情与封面：直接种进两份缓存，刷新时的详情补全与封面加载都命中缓存、零请求
+      cache.set(safe, seeded);
+      scheduleNetMetaSave();
+      const covers = await loadCoverCache();
+      covers.set(String(modId), { url: seeded.pictureUrl, at: seeded.at });
+      scheduleCoverCacheSave();
+    } else if (cache.delete(safe)) {
+      // 手填编号 / 解除关联没有候选数据：下一次刷新再看要不要重查
+      scheduleNetMetaSave();
+    }
+    logInfo('关联 N 网', { folder: safe, modId, seeded: Boolean(seeded) });
     return { ok: true, modId, url: modPageUrl(modId), duplicateOf: dup ? dup[0] : null };
   });
 
@@ -2163,8 +2514,36 @@ function registerIpc(): void {
     };
   });
 
-  /** 规则包当前状态：导没导入、版本、各类条数 */
-  ipcMain.handle('rules:status', async () => rulesStatusOf(await loadRulesStore()));
+  /** 规则包当前状态：导没导入、版本、各类条数、上次检查时间 */
+  ipcMain.handle('rules:status', async () =>
+    rulesStatusOf(await loadRulesStore(), await loadRulesUpdateState()),
+  );
+
+  /** 检查社区规则包更新：手动 force 不看节流；{ auto: true } 受开关和 24h / 游戏更新判定约束 */
+  ipcMain.handle('rules:checkUpdate', async (_e, opts?: { auto?: boolean }) =>
+    checkRulesUpdate(opts?.auto === true),
+  );
+
+  /** 打开「提交规则纠错」的 GitHub Issue 预填页；只在用户点击时打开浏览器 */
+  ipcMain.handle('rules:openFeedback', async (_e, payload?: { summary?: string; lang?: string }) => {
+    const store = await loadRulesStore();
+    const version = store?.version ?? '';
+    const summary = typeof payload?.summary === 'string' ? payload.summary : '';
+    const lang = payload?.lang === 'en' ? 'en' : 'zh';
+    const url = buildRuleFeedbackUrl({
+      rulesVersion: version,
+      appVersion: app.getVersion(),
+      summary,
+      lang,
+    });
+    try {
+      await shell.openExternal(url);
+    } catch (err) {
+      return { ok: false, message: `打不开纠错页面：${describeError(err)}` };
+    }
+    logInfo('打开规则纠错页', { version });
+    return { ok: true };
+  });
 
   /**
    * 导入社区规则包。
@@ -2233,32 +2612,52 @@ function registerIpc(): void {
       source: basename(target),
       rules: parsed.rules,
     };
-    await mkdir(dirname(rulesFile()), { recursive: true });
-    await writeFile(rulesFile(), JSON.stringify(store), 'utf8');
+    await writeFileAtomic(rulesFile(), JSON.stringify(store));
     rulesStoreCache = store;
     setActiveRules(store.rules);
+    // 手动导入后清掉条件请求头：下次在线检查要拿到完整响应，不能因为 304 停留在手动文件上
+    const updateState = await loadRulesUpdateState();
+    const nextState: RulesUpdateState = {
+      ...updateState,
+      etag: '',
+      lastModified: '',
+      latestVersion: store.version,
+    };
+    try {
+      await saveRulesUpdateState(nextState);
+    } catch (err) {
+      logWarn('保存规则检查状态失败', { error: describeError(err) });
+    }
     logInfo('导入社区规则包', {
       version: store.version,
       obsolete: store.rules.obsolete_mods.length,
       orderRules: store.rules.load_order.length,
       conflicts: store.rules.incompatible_pairs.length,
     });
-    return rulesStatusOf(store);
+    return rulesStatusOf(store, nextState);
   });
 
   ipcMain.handle('rules:clear', async () => {
     rulesStoreCache = null;
     setActiveRules(null);
     await rm(rulesFile(), { force: true });
+    // 清掉 ETag，下次手动获取 / 自动获取都走完整响应
+    const updateState = await loadRulesUpdateState();
+    const nextState: RulesUpdateState = { ...updateState, etag: '', lastModified: '', latestVersion: '' };
+    try {
+      await saveRulesUpdateState(nextState);
+    } catch (err) {
+      logWarn('保存规则检查状态失败', { error: describeError(err) });
+    }
     logInfo('移除社区规则包');
     return { ok: true };
   });
 
   /**
-   * 打开上游数据文件的下载页（规则表 / 模组中文名库）。
+   * 打开上游数据文件的页面（规则表 / 模组中文名库）。
    *
-   * 规则表是别人 GPL-3.0 的作品，程序不代为下载也不代为分发：这里只是把地址交给系统浏览器，
-   * 用户自己在页面上点「Download raw file」，拿到文件后再用上面的导入按钮选进来。
+   * 规则表是别人 GPL-3.0 的作品，程序不随包附带，只在运行时按用户操作 / 自动检查
+   * 直接从上游 raw URL 读取并存在本机；这里保留「查看上游页面」入口，方便核对来源与许可证。
    * 两个文件在同一个上游目录里；只认白名单里的键，别让它变成「打开任意网址」的通道。
    */
   ipcMain.handle('data:openSource', async (_e, kind: string) => {
@@ -2882,6 +3281,93 @@ function registerIpc(): void {
     // 手动点的这一次，结果直接走 invoke 的返回值回界面。
     // 以前这里还顺手广播了一次 modlinks:auto，界面两边都接 → 同一句提示弹两遍。
     return autoLinkMissing(null);
+  });
+
+  /**
+   * 「待挑清单」：搜到多条结果的那些目录。
+   *
+   * 主进程持有唯一一份（落盘），界面只读。已经关联好、或者目录已经不在了的都剔掉，
+   * 免得重启后弹出一串点不动的行。
+   */
+  ipcMain.handle('links:pendingPicks', async () => {
+    const { gamePath } = await loadSettings();
+    const { items } = await readPendingPicks();
+    const links = await loadModLinks();
+    const dir = gamePath ? modsDir(gamePath) : '';
+    const alive = items.filter((item) => !links.has(item.folder) && (!dir || existsSync(join(dir, item.folder))));
+    return { ok: true, items: alive };
+  });
+
+  /**
+   * 某一行的候选列表：让用户真的能「挑」，而不是只丢一个空输入框回去。
+   *
+   * 关键词规则与自动关联完全一致（清洗 → 拆驼峰兜底），这样「这里看到几条」
+   * 和「自动关联为什么留空」对得上。只返回元信息，不下载任何东西。
+   */
+  ipcMain.handle('links:candidates', async (_e, folder: string) => {
+    // message 只写进日志和兜底展示；界面按 code 自己翻译，免得英文界面弹出中文报错
+    const empty = (code: string, message: string) => ({
+      ok: false,
+      code,
+      message,
+      keyword: '',
+      total: 0,
+      items: [] as LinkCandidate[],
+    });
+    const safe = typeof folder === 'string' ? folder.trim() : '';
+    if (!isSafeFolderName(safe)) return empty('badFolder', '模组目录名不合法');
+
+    const { gamePath, apiKey } = await loadSettings();
+    if (!gamePath) return empty('noGamePath', '还没有设置游戏目录');
+    if (!apiKey) return empty('noApiKey', '还没填 Nexus API Key，搜不到候选');
+
+    const scan = await scanAll(gamePath);
+    const mod = scan.list.find((item) => item.folder === safe);
+    if (!mod) return empty('modNotFound', `找不到 mods/${safe}，先重新扫描一次`);
+
+    const keyword = toSearchQuery(searchNameFor(mod)).keyword;
+    if (!keyword) return empty('noKeyword', '这个目录名里没有能用来搜的字');
+
+    // total 是 N 网真实命中数，列表只取前 10 条，界面上要能说清“共几条、列了几条”
+    const collect = async (word: string): Promise<{ nodes: NexusMod[]; total: number } | null> => {
+      const res = await nexusGraphql(buildModSearchQuery({ keyword: word, count: 10 }), apiKey);
+      if (!res.ok) return null;
+      return { nodes: parseModSearch(res.data), total: totalCountOf(res.data) };
+    };
+
+    let usedKeyword = keyword;
+    let hit = await collect(keyword);
+    if (hit && hit.nodes.length === 0) {
+      for (const fallback of camelFallbackKeywords(keyword)) {
+        const retry = await collect(fallback);
+        if (!retry) continue;
+        usedKeyword = fallback;
+        hit = retry;
+        if (retry.nodes.length > 0) break;
+      }
+    }
+    if (!hit)
+      return { ok: false, code: 'nexusError', message: 'N 网没返回结果，等一会儿再试', keyword: usedKeyword, total: 0, items: [] };
+    const nodes = hit.nodes;
+
+    // 同一个编号已经绑在别的目录上时标出来：挑重复了不会拦，但得让人看见
+    const links = await loadModLinks();
+    const items: LinkCandidate[] = nodes.map((node) => {
+      const owner = [...links.entries()].find(([other, link]) => other !== safe && link.modId === node.id);
+      return {
+        modId: node.id,
+        name: node.name,
+        author: node.author,
+        summary: node.summary,
+        version: node.version,
+        downloads: node.downloads,
+        updatedAt: node.updatedAt,
+        usedBy: owner ? owner[0] : null,
+        pictureUrl: node.pictureUrl,
+      };
+    });
+    logInfo('列出候选模组', { folder: safe, keyword: usedKeyword, count: items.length, total: hit.total });
+    return { ok: true, keyword: usedKeyword, total: hit.total, items };
   });
 
   ipcMain.handle('mod:uninstall', async (event, folder: string) => {
@@ -3719,35 +4205,24 @@ function registerIpc(): void {
   });
 
   /**
-   * 模组更新检查。
+   * 扫一遍 mods 目录，把「查版本要用到的 modId」和「压根没有 modId 的目录」分出来。
    *
-   * 来源有两种，优先级从高到低：
-   * 1. `.forge-source.json` —— 工具自己从 N 网下载安装时写的，modId 和版本号都是准的；
-   * 2. info.json 里的 homepage —— 手动解压进 mods 的模组基本都有这条链接（形如
-   *    https://www.nexusmods.com/warhammer40kdarktide/mods/14），从里面解析出 modId，
-   *    版本号用 info.json 自己写的。这也解释了一个常见疑问：为什么有的模组能查、有的不能 ——
-   *    两样都没有的（作者没写 homepage，或者链接指向 GitHub/论坛）查不了。
+   * 抽出来是因为有两处要用：
+   * 1. `updates:check` —— 联网查版本，要 refs；
+   * 2. `updates:local` —— 只算「哪些模组没关联 N 网」，不联网、不烧配额。
+   *    界面启动和每次扫盘后都靠它把「未关联」标记铺上（issue #2 第 3 条：
+   *    这本来就是纯本地信息，没道理非等用户手点一次检查才显示）。
    *
-   * 用 v1 的 `/mods/{id}.json` 而不是拉 files：一次请求就能拿到版本号，
-   * 一屏几十个模组也就是几十个请求，而且这个接口免费账号也能用（不需要高级会员）。
-   * 真要点「更新」时再去拉 files，那时候才需要文件编号。
+   * only 是「只算这几个目录」，传 null 表示全量；空集合按「一个都不算」处理。
    */
-  ipcMain.handle('updates:check', async (event, onlyFolders?: string[]) => {
-    const { apiKey, gamePath } = await loadSettings();
-    if (!apiKey) return { ok: false, message: '先填 Nexus API Key，版本号得问 N 网要' };
-    if (!gamePath) return { ok: false, message: '还没有设置游戏目录' };
-
-    const dir = modsDir(gamePath);
+  async function collectVersionRefs(
+    dir: string,
+    only: Set<string> | null,
+  ): Promise<{ refs: VersionRef[]; unlinked: string[] }> {
     const allNames = await readdir(dir).catch(() => [] as string[]);
-    /**
-     * 只查指定目录：装完 / 升级完要立刻核对「这个模组还是不是有新版」。
-     * 不传就是全量查。传空数组也算「不查」，避免调用方手滑把整份列表问一遍。
-     */
-    const only = Array.isArray(onlyFolders) ? new Set(onlyFolders.map((f) => String(f).toLowerCase())) : null;
     const names = only ? allNames.filter((n) => only.has(n.toLowerCase())) : allNames;
-
+    const overrides = await loadModOverrides();
     const refs: VersionRef[] = [];
-    let unknown = 0;
     /**
      * 没 N 网链接的那些目录名。
      *
@@ -3755,9 +4230,9 @@ function registerIpc(): void {
      * 得像「未登记」那样能直接在列表里定位、再点「编辑」把编号填上。
      */
     const unlinked: string[] = [];
-    const overrides = await loadModOverrides();
     // 与自动关联保持一致：dmf / base 不是用户装的模组，不能算进「没链接、查不了」
     const coreFolders = new Set(['dmf', 'base']);
+
     for (const folder of names) {
       if (folder.startsWith('.')) continue;
       if (coreFolders.has(folder.toLowerCase())) continue;
@@ -3792,27 +4267,88 @@ function registerIpc(): void {
       }
       const modId = modIdFromHomepage(info.homepage);
       if (!modId) {
-        unknown++;
         unlinked.push(folder);
         continue;
       }
       refs.push({ folder, name: folder, modId, version: localVersion });
     }
 
+    return { refs, unlinked };
+  }
+
+  /**
+   * 上次全量检查的快照（userData/update-cache.json）。
+   *
+   * 只存全量结果：局部重查只问刚装的那一两个，用它盖掉整份快照，下次启动就会显示成
+   * 「整份列表都查过了」。局部结果合并是渲染层的事，主进程不掺和。
+   * 只有「全都查失败」那种情况不写：那是 Key 失效或被限流，把上一份好结果冲掉反而更糟。
+   */
+  async function readUpdateCacheFile(): Promise<UpdateCache | null> {
+    const raw = await readTextFile(updateCacheFile());
+    if (!raw) return null;
+    try {
+      return sanitizeUpdateCache(JSON.parse(raw) as unknown);
+    } catch {
+      // 文件坏了当没有，下一次检查会重写
+      return null;
+    }
+  }
+
+  async function saveUpdateCacheFile(cache: UpdateCache): Promise<void> {
+    await writeFileAtomic(updateCacheFile(), JSON.stringify(cache, null, 2));
+  }
+
+  /**
+   * 模组更新检查。
+   *
+   * 来源有两种，优先级从高到低：
+   * 1. `.forge-source.json` —— 工具自己从 N 网下载安装时写的，modId 和版本号都是准的；
+   * 2. info.json 里的 homepage —— 手动解压进 mods 的模组基本都有这条链接（形如
+   *    https://www.nexusmods.com/warhammer40kdarktide/mods/14），从里面解析出 modId，
+   *    版本号用 info.json 自己写的。这也解释了一个常见疑问：为什么有的模组能查、有的不能 ——
+   *    两样都没有的（作者没写 homepage，或者链接指向 GitHub/论坛）查不了。
+   *
+   * 用 v1 的 `/mods/{id}.json` 而不是拉 files：一次请求就能拿到版本号，
+   * 一屏几十个模组也就是几十个请求，而且这个接口免费账号也能用（不需要高级会员）。
+   * 真要点「更新」时再去拉 files，那时候才需要文件编号。
+   */
+  ipcMain.handle('updates:check', async (event, onlyFolders?: string[]) => {
+    const { apiKey, gamePath } = await loadSettings();
+    if (!apiKey) return { ok: false, message: '先填 Nexus API Key，版本号得问 N 网要' };
+    if (!gamePath) return { ok: false, message: '还没有设置游戏目录' };
+
+    const dir = modsDir(gamePath);
+    /**
+     * 只查指定目录：装完 / 升级完要立刻核对「这个模组还是不是有新版」。
+     * 不传就是全量查。传空数组也算「不查」，避免调用方手滑把整份列表问一遍。
+     */
+    const only = Array.isArray(onlyFolders) ? new Set(onlyFolders.map((f) => String(f).toLowerCase())) : null;
+    // 挑出要问 N 网的那些目录，顺手拿到「没链接、查不了」的清单（纯本地，不联网）
+    const { refs, unlinked } = await collectVersionRefs(dir, only);
+    const unknown = unlinked.length;
+
     if (refs.length === 0) {
+      const message = only
+        ? '这几个模组都没有 N 网链接，查不了版本'
+        : unknown > 0
+          ? `这 ${unknown} 个模组既不是从 N 网装的，info.json 里也没有 N 网链接，没有依据查版本`
+          : 'mods 目录里还没有模组';
+      const checkedAt = Date.now();
+      /**
+       * 「一个都查不了」也是有效结论：这时候反过来要把旧快照清掉，
+       * 否则下次启动还会显示上次那些早就没影的「可更新」。
+       * 局部重查不动快照 —— 它只对点名的几个目录负责。
+       */
+      if (!only) await saveUpdateCacheFile({ checkedAt, rows: [], skippedFolders: unlinked, message });
       return {
         ok: true,
         rows: [] as UpdateRow[],
         skipped: unknown,
         skippedFolders: unlinked,
         failed: 0,
-        checkedAt: Date.now(),
+        checkedAt,
         partial: Boolean(only),
-        message: only
-          ? '这几个模组都没有 N 网链接，查不了版本'
-          : unknown > 0
-            ? `这 ${unknown} 个模组既不是从 N 网装的，info.json 里也没有 N 网链接，没有依据查版本`
-            : 'mods 目录里还没有模组',
+        message,
       };
     }
 
@@ -3856,7 +4392,8 @@ function registerIpc(): void {
     const updates = pendingUpdates(rows).length;
     logInfo('检查模组更新', { mods: refs.length, requests: ids.length, updates, failed });
 
-    // 全都没查到，多半是 key 失效或被限流，这时候把原因说清楚比给一堆「未知」有用
+    // 全都没查到，多半是 key 失效或被限流，这时候把原因说清楚比给一堆「未知」有用。
+    // 这种情况不写快照：把上一份好结果冲成「一片未知」比不更新更糟。
     if (failed === ids.length) {
       return {
         ok: false,
@@ -3868,7 +4405,30 @@ function registerIpc(): void {
         partial: Boolean(only),
       };
     }
-    return { ok: true, rows, skipped: unknown, skippedFolders: unlinked, failed, updates, checkedAt: Date.now(), partial: Boolean(only) };
+    const checkedAt = Date.now();
+    // 全量检查才落快照：下次启动界面先把「可更新 / 未关联」铺回来，不必等联网（issue #2 第 3 条）
+    if (!only) await saveUpdateCacheFile({ checkedAt, rows, skippedFolders: unlinked, message: '' });
+    return { ok: true, rows, skipped: unknown, skippedFolders: unlinked, failed, updates, checkedAt, partial: Boolean(only) };
+  });
+
+  /**
+   * 只算「哪些模组没关联 N 网」，不联网、不烧配额。
+   *
+   * 界面启动扫完盘就调一次，「未关联」标记和筛选计数立刻有数（issue #2 第 3 条）。
+   * 判定规则与 `updates:check` 完全一样 —— 两处共用 collectVersionRefs，
+   * 不会出现「标记说未关联、检查却说能查」这种自相矛盾。
+   */
+  ipcMain.handle('updates:local', async () => {
+    const { gamePath } = await loadSettings();
+    if (!gamePath) return { ok: false, message: '还没有设置游戏目录', unlinked: [] as string[] };
+    const { unlinked } = await collectVersionRefs(modsDir(gamePath), null);
+    return { ok: true, unlinked };
+  });
+
+  /** 上次全量检查的快照；没有就是 null，界面按「还没查过」显示 */
+  ipcMain.handle('updates:cache', async () => {
+    const cache = await readUpdateCacheFile();
+    return { ok: true, cache };
   });
 
   /**
@@ -4028,10 +4588,18 @@ function applyZoom(scale: number): void {
     return { ok: true, settings: next };
   });
 
-  /** 下载完成后的自动化开关：自动安装 / 自动启用 / 启动时自动查更新 */
+  /** 下载完成后的自动化开关：自动安装 / 自动启用 / 启动时自动查更新 / 自动检查规则包 */
   ipcMain.handle(
     'settings:setAutomation',
-    async (_e, patch: { autoInstall?: boolean; autoEnable?: boolean; checkUpdateOnStart?: boolean }) => {
+    async (
+      _e,
+      patch: {
+        autoInstall?: boolean;
+        autoEnable?: boolean;
+        checkUpdateOnStart?: boolean;
+        rulesAutoUpdate?: boolean;
+      },
+    ) => {
       const current = await loadSettings();
       const next = {
         ...current,
@@ -4039,6 +4607,8 @@ function applyZoom(scale: number): void {
         autoEnable: typeof patch?.autoEnable === 'boolean' ? patch.autoEnable : current.autoEnable,
         checkUpdateOnStart:
           typeof patch?.checkUpdateOnStart === 'boolean' ? patch.checkUpdateOnStart : current.checkUpdateOnStart,
+        rulesAutoUpdate:
+          typeof patch?.rulesAutoUpdate === 'boolean' ? patch.rulesAutoUpdate : current.rulesAutoUpdate,
       };
       await saveSettings(next);
       return { ok: true, settings: next };

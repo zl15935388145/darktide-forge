@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dtkitPatchArgs, parseSteamAppId, PATCH_TOOL_CANDIDATES, planModToggle, SKIP_LAUNCHER_ARGS, steamLaunchUrl } from '../core/gamePatch.ts';
+import { dtkitPatchArgs, parseSteamAppId, PATCH_TOOL_CANDIDATES, planGameLaunch, planModToggle, SKIP_LAUNCHER_ARGS, steamLaunchUrl } from '../core/gamePatch.ts';
 import type { ModToggleInput } from '../core/gamePatch.ts';
 
 const base: ModToggleInput = {
@@ -85,19 +85,26 @@ test('启动链接与工具候选路径', () => {
   assert.ok(PATCH_TOOL_CANDIDATES.includes('tools/dtkit-patch'), '有的安装没有 .exe 后缀');
 });
 
-test('跳过启动器：参数成对出现，bundle 用相对路径（靠 cwd=binaries 兜住）', () => {
-  // 参数逐项成对，少一个值游戏就会把下一项当值吞掉
-  assert.equal(SKIP_LAUNCHER_ARGS.length % 2, 0);
-  const pairs = new Map<string, string>();
-  for (let i = 0; i < SKIP_LAUNCHER_ARGS.length; i += 2) {
-    pairs.set(SKIP_LAUNCHER_ARGS[i], SKIP_LAUNCHER_ARGS[i + 1]);
-  }
-  assert.equal(pairs.get('--bundle-dir'), '../bundle', '相对路径，不能写成绝对路径');
-  assert.equal(pairs.get('--ini'), 'settings');
-  assert.ok(
-    pairs.get('--backend-auth-service-url')?.startsWith('https://'),
-    '两个后端地址必须显式给，不然进不去在线服务',
-  );
-  assert.ok(pairs.get('--backend-title-service-url')?.startsWith('https://'));
+test('启动分支：勾选才直启 exe，没勾选绝不能在读不到 appId 时退回直启', () => {
+  assert.equal(planGameLaunch({ skipLauncher: true, appId: '1361210' }), 'direct-exe');
+  assert.equal(planGameLaunch({ skipLauncher: true, appId: null }), 'direct-exe');
+  assert.equal(planGameLaunch({ skipLauncher: false, appId: '1361210' }), 'steam');
+  assert.equal(planGameLaunch({ skipLauncher: false, appId: null }), 'launcher');
+});
+
+test('跳过启动器：参数与暗潮启动器实际传的一致，不硬编码后端地址', () => {
+  // 暗潮启动器日志里的 Arguments 就是这四项；多写或少写都会偏离官方启动路径
+  assert.deepEqual(SKIP_LAUNCHER_ARGS, [
+    '-eac-untrusted',
+    '--bundle-dir',
+    '../bundle',
+    '--ini',
+    'settings',
+  ]);
   assert.ok(SKIP_LAUNCHER_ARGS.every((arg) => arg.length > 0), '不允许有空串');
+  // 后端地址必须交给游戏自带的 Service Discovery：写死旧地址会锁住环境并导致登录 500
+  assert.ok(
+    SKIP_LAUNCHER_ARGS.every((arg) => !arg.startsWith('--backend-')),
+    '不要再传 --backend-*-service-url',
+  );
 });

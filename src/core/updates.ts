@@ -16,6 +16,14 @@
 
 export type UpdateKind = 'update' | 'current' | 'unknown';
 
+/**
+ * 「为什么查不出结论」的原因码。
+ *
+ * 这里刻意不拼中文句子：core 不认语言，界面拿这个码自己去翻。
+ * 早先这里直接返回「N 网上是 1.0.2，本地没记下版本号」这种整句，英文界面下就成了夹生中文。
+ */
+export type UpdateNoteCode = 'missingOnNexus' | 'noLocalVersion';
+
 /** 本地已安装、并且知道它来自 N 网哪个模组的一条记录 */
 export interface VersionRef {
   folder: string;
@@ -29,8 +37,8 @@ export interface UpdateRow extends VersionRef {
   /** N 网当前的最新版本；查不到就是 null */
   latest: string | null;
   kind: UpdateKind;
-  /** kind 为 unknown 时说明原因，界面直接显示这句话 */
-  note: string | null;
+  /** kind 为 unknown 时说明原因；界面按 noteCode 翻成当前语言 */
+  noteCode: UpdateNoteCode | null;
   /** 这个模组在 N 网的最后更新时间，ISO 串 */
   updatedAt: string | null;
 }
@@ -92,10 +100,15 @@ export function compareVersions(a: string, b: string): number {
 }
 
 /** 依据 N 网版本与本地版本给出结论 */
-export function updateKind(latest: string | null, current: string | null): { kind: UpdateKind; note: string | null } {
-  if (!latest) return { kind: 'unknown', note: 'N 网上查不到这个模组（可能已被作者隐藏或删除）' };
-  if (!current) return { kind: 'unknown', note: `N 网上是 ${latest}，本地没记下版本号` };
-  return compareVersions(latest, current) > 0 ? { kind: 'update', note: null } : { kind: 'current', note: null };
+export function updateKind(
+  latest: string | null,
+  current: string | null,
+): { kind: UpdateKind; noteCode: UpdateNoteCode | null } {
+  if (!latest) return { kind: 'unknown', noteCode: 'missingOnNexus' };
+  if (!current) return { kind: 'unknown', noteCode: 'noLocalVersion' };
+  return compareVersions(latest, current) > 0
+    ? { kind: 'update', noteCode: null }
+    : { kind: 'current', noteCode: null };
 }
 
 /**
@@ -122,8 +135,8 @@ export function planUpdates(refs: VersionRef[], latestByMod: Map<number, ModInfo
   const rows = refs.map((ref) => {
     const info = latestByMod.get(ref.modId) ?? null;
     const latest = info?.version ?? null;
-    const { kind, note } = updateKind(latest, ref.version);
-    return { ...ref, latest, kind, note, updatedAt: info?.updatedAt ?? null };
+    const { kind, noteCode } = updateKind(latest, ref.version);
+    return { ...ref, latest, kind, noteCode, updatedAt: info?.updatedAt ?? null };
   });
   return sortUpdateRows(rows);
 }

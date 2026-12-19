@@ -93,5 +93,25 @@ const text = computed(() => props.variant === 'text');
 .ui-btn {
   border-radius: 5px;
   font-weight: 500;
+  /* 按压位移交给 style.css 的全局 button 规则；这里补上「按下去颜色再沉一档」 */
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease,
+    box-shadow 0.12s ease,
+    transform 0.08s ease;
+}
+
+/* HIG buttons.md › Best practices：自定义按钮必须有 press state。
+   Naive 默认只改透明度，暗色主题下铜色主按钮按下去几乎没反应 —— 加一层内阴影给触觉反馈 */
+.ui-btn:not(.n-button--disabled):active {
+  transform: translateY(1px);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+/* 键盘聚焦（Tab）时的焦点环：鼠标点击不出现，不打扰日常操作 */
+.ui-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--brass) 70%, transparent);
+  outline-offset: 1px;
 }
 </style>

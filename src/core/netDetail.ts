@@ -46,6 +46,36 @@ export function netDetailFromNexus(mod: NexusMod, at = Date.now()): ModNetDetail
   };
 }
 
+function boundedText(value: unknown, max: number): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed.slice(0, max) : null;
+}
+
+/**
+ * 「去挑」候选本身就来自一次 N 网搜索，带着名字 / 作者 / 简介 / 版本 / 封面。
+ * 用户点「关联」时把这条候选数据直接收敛成详情缓存，后续刷新就不用再按编号重查一遍接口；
+ * 手填编号没有候选数据，仍走原来的按编号查询。编号对不上或缺少名字时返回 null，交给旧路径。
+ */
+export function netDetailFromCandidate(seed: unknown, modId: number, at = Date.now()): ModNetDetail | null {
+  if (!seed || typeof seed !== 'object' || !Number.isSafeInteger(modId) || modId <= 0) return null;
+  const o = seed as Record<string, unknown>;
+  if (Number(o.modId) !== modId) return null;
+  const name = boundedText(o.name, 120);
+  if (!name) return null;
+  const rawPicture = typeof o.pictureUrl === 'string' ? o.pictureUrl.trim() : '';
+  const pictureUrl = /^https?:\/\//i.test(rawPicture) ? rawPicture : null;
+  return {
+    modId,
+    name,
+    author: boundedText(o.author, 120),
+    summary: boundedText(o.summary, 2000),
+    version: boundedText(o.version, 40),
+    pictureUrl,
+    at,
+  };
+}
+
 /** 缓存还能用吗：编号必须是同一个（用户改过链接就重查），且在 TTL 内 */
 export function netDetailUsable(
   detail: ModNetDetail | null | undefined,

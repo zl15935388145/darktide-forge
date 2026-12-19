@@ -38,7 +38,7 @@ export type DiagnoseAction =
   | { kind: 'open-mod-page'; label: string; modId: number; key?: string }
   | { kind: 'open-game-folder'; label: string; key?: string }
   | { kind: 'repair-order'; label: string; task: 'missing' | 'unlisted' | 'create' | 'reserved'; key?: string }
-  | { kind: 'goto'; label: string; view: 'order' | 'browse' | 'installed' | 'settings' | 'translate'; key?: string };
+  | { kind: 'goto'; label: string; view: 'order' | 'browse' | 'installed' | 'diag' | 'settings' | 'translate'; key?: string };
 
 export interface DiagnoseItem {
   id: string;
@@ -439,7 +439,7 @@ export function checkDiagnose(facts: DiagnoseFacts): DiagnoseResult {
           .filter(Boolean)
           .join('，'),
         fix: '这些在本页下面「社区规则检查」里，每一条都有一键禁用 / 去 N 网搜 / 移到最前的按钮。',
-        action: { kind: 'goto', label: '回本页看社区规则', view: 'order', key: 'gotoRules' },
+        action: { kind: 'goto', label: '查看社区规则', view: 'diag', key: 'gotoRules' },
       });
     } else if (!facts.rulesLoaded) {
       // 没导入规则包 ≠ 检查通过。这里必须单独报一条，否则用户看到「社区规则检查通过」会以为真查过了
@@ -479,10 +479,11 @@ export function checkDiagnose(facts: DiagnoseFacts): DiagnoseResult {
         status: 'info',
         key: 'amlMods',
         params: { n: facts.amlMods },
-        title: `检测到 ${facts.amlMods} 个模组用了 AML 的依赖声明`,
+        title: `检测到 ${facts.amlMods} 个模组写了「加载先后」说明`,
         detail:
-          'require / load_after / load_before 是 AML 补丁的约定。装了 AML 时，它会按这些声明自己排序，mod_load_order.txt 的先后就不再是唯一定序依据。',
-        fix: '装了 AML 时顺序由它按这些声明接管；本工具只按 mod_load_order.txt 的实际先后判断，不再单独列依赖问题。',
+          '这些模组在 .mod 文件里标了 require / load_after / load_before，意思是「先加载谁、后加载谁」。' +
+          '这类说明是给自动排序模组 AML（Auto Mod Loading and Ordering）用的；没装 AML 时，游戏不会读它，只按 mod_load_order.txt 的顺序加载。',
+        fix: '这条只是说明，不需要处理：装了 AML 时由 AML 按这些说明排序；本工具仍以 mod_load_order.txt 里的实际顺序为准。',
       });
     }
   }

@@ -40,13 +40,18 @@ const api = {
   openGameFolder: () => ipcRenderer.invoke('game:openFolder'),
   /** 社区规则检查：过时模组、互斥冲突、缺必装、必须排最前的没排前面 */
   rulesFindings: () => ipcRenderer.invoke('rules:findings'),
-  /** 规则包状态：导没导入、版本、各类条数 */
+  /** 规则包状态：导没导入、版本、各类条数、上次检查时间 */
   rulesStatus: () => ipcRenderer.invoke('rules:status'),
+  /** 检查 / 拉取规则包更新；{ auto: true } 会遵守自动更新开关与 24h / 游戏更新节流 */
+  rulesCheckUpdate: (opts?: { auto?: boolean }) => ipcRenderer.invoke('rules:checkUpdate', opts),
+  /** 打开规则纠错 Issue 预填页（只带规则版本、诊断摘要和软件版本，不上传其他数据） */
+  rulesOpenFeedback: (payload?: { summary?: string; lang?: 'zh' | 'en' }) =>
+    ipcRenderer.invoke('rules:openFeedback', payload),
   /** 导入规则包；带路径时直接用（拖文件），不带就弹对话框 */
   rulesImport: (file?: string) => ipcRenderer.invoke('rules:import', file),
   /** 移除本机规则包 */
   rulesClear: () => ipcRenderer.invoke('rules:clear'),
-  /** 在浏览器里打开上游数据文件的页面（规则表 / 中文名库；程序不代为下载） */
+  /** 在浏览器里打开上游数据文件的页面（规则表 / 中文名库） */
   openDataSource: (kind: 'rules' | 'modDb') => ipcRenderer.invoke('data:openSource', kind),
   /** 裁掉指向已不存在模组的本地缓存条目（手填信息 / N 网元数据 / 封面） */
   pruneOrphanCaches: () => ipcRenderer.invoke('cache:prune'),
@@ -95,9 +100,13 @@ const api = {
   }) => ipcRenderer.invoke('settings:setAppearance', patch),
   /** 选一张本地图片当背景，返回绝对路径（取消返回 null） */
   pickBackdrop: () => ipcRenderer.invoke('app:pickBackdrop'),
-  /** 自动化：是否自动安装、自动装完是否自动启用、启动时是否自动查更新 */
-  setAutomation: (patch: { autoInstall?: boolean; autoEnable?: boolean; checkUpdateOnStart?: boolean }) =>
-    ipcRenderer.invoke('settings:setAutomation', patch),
+  /** 自动化：是否自动安装、自动装完是否自动启用、启动时是否自动查更新、自动检查规则包 */
+  setAutomation: (patch: {
+    autoInstall?: boolean;
+    autoEnable?: boolean;
+    checkUpdateOnStart?: boolean;
+    rulesAutoUpdate?: boolean;
+  }) => ipcRenderer.invoke('settings:setAutomation', patch),
   setDesktop: (patch: { trayOnClose?: boolean; autoLaunch?: boolean }) =>
     ipcRenderer.invoke('settings:setDesktop', patch),
   /** 通知位置、启动时恢复上次页面、界面语言 */
@@ -133,9 +142,14 @@ const api = {
   exportModTable: (req: { headers: string[]; rows: Array<Array<string | number | null>> }) =>
     ipcRenderer.invoke('export:table', req),
   readModLinks: () => ipcRenderer.invoke('links:read'),
-  setModLink: (folder: string, input: string) => ipcRenderer.invoke('links:set', folder, input),
+  setModLink: (folder: string, input: string, seed?: unknown) =>
+    ipcRenderer.invoke('links:set', folder, input, seed),
   /** 把没编号的模组整体自动搜一遍（多条结果留空，唯一结果才认领） */
   autoFillLinks: () => ipcRenderer.invoke('links:autoFill'),
+  /** 「去挑」里的候选列表：按目录名搜 N 网，返回可以点选的那几条 */
+  linkCandidates: (folder: string) => ipcRenderer.invoke('links:candidates', folder),
+  /** 待挑清单（搜到多条、还没定的那些）：落过盘，重启后还能接着挑 */
+  pendingPicks: () => ipcRenderer.invoke('links:pendingPicks'),
   /** 装完后台认领完的通知：界面据此刷新编号并提示 */
   onAutoLinked: (handler: (payload: unknown) => void) => {
     const listener = (_e: unknown, payload: unknown) => handler(payload);
@@ -202,6 +216,13 @@ const api = {
    * 传 folders 就只查这几个目录（装完 / 升级完立刻核对用），不传是全量。
    */
   checkModUpdates: (folders?: string[]) => ipcRenderer.invoke('updates:check', folders),
+  /**
+   * 只算「哪些模组没关联 N 网」，纯本地、不联网。
+   * 扫完盘调一次，未关联标记和筛选计数就不用等用户手点检查（issue #2 第 3 条）。
+   */
+  localUpdateScan: () => ipcRenderer.invoke('updates:local'),
+  /** 上次全量检查的快照：启动时先把「可更新 / 未关联」铺回来，有新版也不用手点才看得见 */
+  readUpdateCache: () => ipcRenderer.invoke('updates:cache'),
   /**
    * 更新检查的进度：主进程每问完一个 modId 推一次 { done, total, label }。
    * 返回取消订阅函数，组件卸载时调用，避免热更新后挂一堆监听。

@@ -99,7 +99,8 @@ export const PATCH_TOOL_CANDIDATES = [
 /**
  * 从 `binaries/steam_appid.txt` 里读 Steam 编号。
  * 这文件就一行数字（本机是 1361210）。读不到或者不是纯数字就返回 null，
- * 由调用方退回「直接启动 exe」—— 宁可少一层 Steam 包装，也不要拼出一个打不开的链接。
+ * 由调用方退回「直接起官方启动器」—— 绝不能退回无参数直启 Darktide.exe，
+ * 那等于绕过启动器，参数不对还会登录后端报错。
  */
 export function parseSteamAppId(raw: string | null): string | null {
   const text = (raw ?? '').trim();
@@ -111,12 +112,29 @@ export function steamLaunchUrl(appId: string): string {
   return `steam://rungameid/${appId}`;
 }
 
+export type GameLaunchPlan = 'direct-exe' | 'steam' | 'launcher';
+
+/**
+ * 「跳过启动器」只决定是否直启 Darktide.exe；没勾选时必须走 Steam 或官方启动器。
+ * 尤其不能在找不到 Steam 编号时退回无参数直启 exe：那会静默跳过启动器，
+ * 还会因缺少官方参数导致登录后端报错。这里把分支收成一个纯函数，单测直接锁死。
+ */
+export function planGameLaunch(input: { skipLauncher: boolean; appId: string | null }): GameLaunchPlan {
+  if (input.skipLauncher) return 'direct-exe';
+  return input.appId ? 'steam' : 'launcher';
+}
+
 /**
  * 「跳过启动器」时自己给 Darktide.exe 带的参数。
  *
- * 暗潮的启动器本身只是把这几项转给游戏：bundle 目录、ini 位置、两个后端地址。
- * 直接起 exe 并补上同样的参数，就等于跳过那一步（社区一直这么绕，等价于在 Steam
- * 启动选项里写 `<game>/binaries/Darktide.exe --bundle-dir ../bundle ...`）。
+ * 必须和暗潮启动器实际传给 Darktide.exe 的参数保持一致（启动器日志里的
+ * `Arguments:` 一行）：
+ *   -eac-untrusted --bundle-dir ../bundle --ini settings
+ *
+ * 以前这里额外写死了两个 `--backend-auth-service-url` / `--backend-title-service-url`
+ * 地址，结果游戏更新后旧的认证地址已失效，而且这两个参数会「锁住」后端环境，
+ * 让游戏不再走自带的 Service Discovery，导致每次进游戏都报
+ * 「后端出现错误 / 登录出现错误」。后端地址交给游戏自己发现，别再硬编码。
  *
  * 三条约束：
  * - `../bundle` 是相对路径，spawn 时工作目录必须是 binaries，否则游戏找不到资源；
@@ -124,12 +142,9 @@ export function steamLaunchUrl(appId: string): string {
  * - 游戏大版本更新后参数可能变，失效就让用户取消这个勾、走普通启动。
  */
 export const SKIP_LAUNCHER_ARGS = [
+  '-eac-untrusted',
   '--bundle-dir',
   '../bundle',
   '--ini',
   'settings',
-  '--backend-auth-service-url',
-  'https://bsp-auth-prod.atoma.cloud',
-  '--backend-title-service-url',
-  'https://bsp-td-prod.atoma.cloud',
 ];
