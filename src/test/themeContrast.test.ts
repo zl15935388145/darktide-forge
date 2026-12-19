@@ -1,25 +1,25 @@
 /**
  * 主题对比度守护测试。
  *
- * 为什么要有：六套主题的色值抄在 style.css（CSS 变量）和 App.vue（Naive 只收真实色值）
+ * 为什么要有：六套主题的色值抄在 style.css（CSS 变量）和 theme/palettes.ts（Naive 只收真实色值）
  * 两个地方，改一处漏一处就会出现「按钮是新的、输入框是旧的」这种半亮半暗。
  * 而且对比度是肉眼估不准的 —— 这次审计里 --text-3 在六套主题上全部低于 4.5:1，
  * 靠看着"还行"是发现不了的。所以把两条底线钉成测试：
  *   1) 正文/次要/辅助文字对各层底色 ≥ 4.5:1，铜色底上的字 ≥ 4.5:1；
- *   2) style.css 与 App.vue 里同名颜色必须一致。
+ *   2) style.css 与 theme/palettes.ts 里同名颜色必须一致。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const css = readFileSync(new URL('../renderer/src/style.css', import.meta.url), 'utf8');
-const appVue = readFileSync(new URL('../renderer/src/App.vue', import.meta.url), 'utf8');
+const palettesTs = readFileSync(new URL('../renderer/src/theme/palettes.ts', import.meta.url), 'utf8');
 
 /** 末尾那段系统辅助设置里也有 --text-3 之类的重定义，会把基线值盖掉，先切掉 */
 const baseCss = css.slice(0, css.indexOf('/* ---------------- 系统辅助设置的响应'));
 
 const THEMES = ['dark', 'light', 'deep', 'tundra', 'dusk', 'sand'] as const;
-/** App.vue 里的调色板常量名 */
+/** palettes.ts 里的调色板常量名 */
 const PALETTE_NAME: Record<(typeof THEMES)[number], string> = {
   dark: 'DARK_PALETTE',
   light: 'LIGHT_PALETTE',
@@ -123,8 +123,8 @@ test('禁用态文字守住 3:1，看得出写的是什么', () => {
   }
 });
 
-test('style.css 与 App.vue 的调色板同步，不存在两套色', () => {
-  /* CSS 变量名 → App.vue 调色板字段名（取名不一致的这几对要靠这张表对上） */
+test('style.css 与 theme/palettes.ts 的调色板同步，不存在两套色', () => {
+  /* CSS 变量名 → palettes.ts 调色板字段名（取名不一致的这几对要靠这张表对上） */
   const PAIRS: [string, string][] = [
     ['text', 'text'],
     ['text-2', 'text2'],
@@ -140,16 +140,16 @@ test('style.css 与 App.vue 的调色板同步，不存在两套色', () => {
   ];
   for (const theme of THEMES) {
     const constName = PALETTE_NAME[theme];
-    const start = appVue.indexOf(`const ${constName}: ForgePalette = {`);
-    assert.ok(start > 0, `App.vue 里找不到 ${constName}`);
-    const body = appVue.slice(start, appVue.indexOf('\n};', start));
+    const start = palettesTs.indexOf(`const ${constName}: ForgePalette = {`);
+    assert.ok(start > 0, `theme/palettes.ts 里找不到 ${constName}`);
+    const body = palettesTs.slice(start, palettesTs.indexOf('\n};', start));
     for (const [cssName, field] of PAIRS) {
       const m = new RegExp(`\\b${field}:\\s*'([^']+)'`).exec(body);
       assert.ok(m, `${constName} 缺少字段 ${field}`);
       assert.equal(
         m[1].toLowerCase(),
         VARS[theme][cssName].toLowerCase(),
-        `${theme} 主题里 ${cssName} 两处不一致：style.css 是 ${VARS[theme][cssName]}，App.vue 是 ${m[1]}`,
+        `${theme} 主题里 ${cssName} 两处不一致：style.css 是 ${VARS[theme][cssName]}，theme/palettes.ts 是 ${m[1]}`,
       );
     }
   }

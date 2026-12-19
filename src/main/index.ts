@@ -35,6 +35,7 @@ import {
   writeFileAtomic,
   readTextFile,
 } from '../core/loadOrder.ts';
+import { createJsonStore } from '../core/jsonStore.ts';
 import { autoSortMods } from '../core/autoOrder.ts';
 import { isMovePosition, moveMods, type MovePosition } from '../core/moveMods.ts';
 import { activeRules, mandatoryHead, orderPairs, parseRules, ruleFindings, setActiveRules, type DarktideRules } from '../core/modRules.ts';
@@ -47,7 +48,7 @@ import {
   parseRulesUpdateState,
   type RulesUpdateState,
 } from '../core/rulesUpdate.ts';
-import { isSafeFolderName, probeGame, readModInfo, scanMods } from '../core/scanMods.ts';
+import { invalidateScanCache, isSafeFolderName, probeGame, readModInfo, scanMods } from '../core/scanMods.ts';
 import { looksLikeGameDir } from '../core/gameDirectory.ts';
 import { checkDependencies, dependencyMapOf } from '../core/deps.ts';
 import { checkDiagnose, formatDiagnoseReport } from '../core/diagnose.ts';
@@ -126,6 +127,7 @@ import {
   planModToggle,
   SKIP_LAUNCHER_ARGS,
   steamLaunchUrl,
+  tasklistShowsGame,
 } from '../core/gamePatch.ts';
 import type { InstalledMod } from '../core/types.ts';
 import { cacheKey, splitForTranslate, translateCached, translateText } from '../core/youdao.ts';
@@ -243,6 +245,13 @@ const DEFAULT_SETTINGS: Settings = {
 };
 
 let settingsCache: Settings | null = null;
+
+function cloneDefaultSettings(): Settings {
+  return {
+    ...DEFAULT_SETTINGS,
+    translate: { ...DEFAULT_SETTINGS.translate },
+  };
+}
 
 /* ---------- 日志 ----------
  * 主进程里到处都要记一笔，用三个薄封装统一入口：
@@ -570,7 +579,7 @@ async function loadSettings(): Promise<Settings> {
   }
   const raw = await readTextFile(settingsFile());
   if (!raw) {
-    settingsCache = { ...DEFAULT_SETTINGS };
+    settingsCache = cloneDefaultSettings();
     return settingsCache;
   }
   try {
@@ -606,10 +615,10 @@ async function loadSettings(): Promise<Settings> {
     };
   } catch {
     // 配置坏了不能让应用起不来，回退默认值并保留原文件（下次写入会生成 .bak）
-    settingsCache = { ...DEFAULT_SETTINGS };
+    settingsCache = cloneDefaultSettings();
   }
   // catch 里也会给 cache 赋值，但 TS 不认模块级变量的收窄，这里兜一层
-  const resolved = settingsCache ?? { ...DEFAULT_SETTINGS };
+  const resolved = settingsCache ?? cloneDefaultSettings();
   // 主进程里那几处交给系统画的文字（托盘菜单、卸载确认框、进度短语）跟着设置走
   setMainLang(resolved.language);
   return resolved;
@@ -637,7 +646,28 @@ function tagGroupsFile(): string {
   return join(app.getPath('userData'), 'tag-groups.json');
 }
 
-let tagsCache: Record<string, string[]> | null = null;
+const modTagsStore = createJsonStore<Record<string, string[]>>({
+  file: tagsFile,
+  fallback: () => ({}),
+  parse: (parsed) => {
+    const map: Record<string, string[]> = {};
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      for (const [folder, tags] of Object.entries(parsed as Record<string, unknown>)) {
+        if (!isSafeFolderName(folder)) continue;
+        const clean = normalizeTags(tags);
+        if (clean.length > 0) map[folder] = clean;
+      }
+    }
+    return map;
+  },
+});
+
+const rawTagGroupsStore = createJsonStore<string[]>({
+  file: tagGroupsFile,
+  fallback: () => [],
+  parse: (parsed) => (Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []),
+});
+
 let groupsCache: string[] | null = null;
 
 /** 标签清洗：去空白、限长 20、最多 12 个、忽略大小写去重 */
@@ -655,31 +685,8 @@ function normalizeTags(input: unknown): string[] {
   return out;
 }
 
-async function loadModTags(): Promise<Record<string, string[]>> {
-  if (tagsCache) return tagsCache;
-  const raw = await readTextFile(tagsFile());
-  const map: Record<string, string[]> = {};
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      for (const [folder, tags] of Object.entries(parsed)) {
-        if (!isSafeFolderName(folder)) continue;
-        const clean = normalizeTags(tags);
-        if (clean.length > 0) map[folder] = clean;
-      }
-    } catch {
-      // 文件坏了就当没分过类，不阻断任何流程
-    }
-  }
-  tagsCache = map;
-  return map;
-}
-
-async function saveModTags(map: Record<string, string[]>): Promise<void> {
-  await mkdir(app.getPath('userData'), { recursive: true });
-  await writeFileAtomic(tagsFile(), JSON.stringify(map, null, 2));
-  tagsCache = map;
-}
+const loadModTags = (): Promise<Record<string, string[]>> => modTagsStore.load();
+const saveModTags = (map: Record<string, string[]>): Promise<void> => modTagsStore.save(map);
 
 /**
  * 读分类清单。老用户的 mod-tags.json 里已经有分类了，清单是空的，
@@ -687,16 +694,7 @@ async function saveModTags(map: Record<string, string[]>): Promise<void> {
  */
 async function loadTagGroups(): Promise<string[]> {
   if (groupsCache) return groupsCache;
-  const raw = await readTextFile(tagGroupsFile());
-  let stored: string[] = [];
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw) as unknown;
-      if (Array.isArray(parsed)) stored = parsed.filter((item): item is string => typeof item === 'string');
-    } catch {
-      // 文件坏了就当没建过，不影响已经在用的标签
-    }
-  }
+  const stored = await rawTagGroupsStore.load();
   const used: string[] = [];
   for (const tags of Object.values(await loadModTags())) used.push(...tags);
   groupsCache = mergeTagGroups(stored, used);
@@ -704,8 +702,7 @@ async function loadTagGroups(): Promise<string[]> {
 }
 
 async function saveTagGroups(groups: string[]): Promise<void> {
-  await mkdir(app.getPath('userData'), { recursive: true });
-  await writeFileAtomic(tagGroupsFile(), JSON.stringify(groups, null, 2));
+  await rawTagGroupsStore.save(groups);
   groupsCache = groups;
 }
 
@@ -776,21 +773,16 @@ function pendingFile(): string {
   return join(app.getPath('userData'), 'nxm-pending.json');
 }
 
-async function loadPending(): Promise<PendingNxm[]> {
-  const raw = await readTextFile(pendingFile());
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as PendingNxm[]) : [];
-  } catch {
-    // 队列文件坏了不影响主流程，直接重建
-    return [];
-  }
-}
+const pendingNxmStore = createJsonStore<PendingNxm[]>({
+  file: pendingFile,
+  fallback: () => [],
+  parse: (parsed) => (Array.isArray(parsed) ? (parsed as PendingNxm[]) : []),
+  // 保持旧行为：这个文件每次 load 都读盘，避免运行期间外部改动或手动编辑看不到
+  cache: false,
+});
 
-async function savePending(items: PendingNxm[]): Promise<void> {
-  await writeFileAtomic(pendingFile(), JSON.stringify(items, null, 2));
-}
+const loadPending = (): Promise<PendingNxm[]> => pendingNxmStore.load();
+const savePending = (items: PendingNxm[]): Promise<void> => pendingNxmStore.save(items);
 
 /** 收到一条 nxm 链接：解析 → 去重 → 入队 → 通知界面。真正的下载等 Nexus 下载能力接上后复用这个队列 */
 async function acceptNxmLink(rawUrl: string): Promise<{ ok: boolean; message?: string; item?: PendingNxm }> {
@@ -1022,27 +1014,49 @@ async function runTranslate(
  * 「已安装」页和「诊断」页都要这一份结果，抽出来是为了两边的口径永远一致 ——
  * 同一个 mods 目录，页面显示「没问题」而诊断说「有 3 个错」是最难查的那类 bug。
  */
-async function scanAll(gamePath: string) {
-  const state = await readOrderState(gamePath);
-  const mods = listMods(state.entries);
-  const order = new Map<string, { enabled: boolean; index: number }>();
-  // 重复行不能互相覆盖：位置按第一次出现算（与 checkOrder 一致），任一行启用就算启用
-  mods.forEach((m, index) => {
-    const key = m.name.toLowerCase();
-    const prev = order.get(key);
-    if (prev) prev.enabled = prev.enabled || m.enabled;
-    else order.set(key, { enabled: m.enabled, index });
-  });
+type ScanAllResult = {
+  state: Awaited<ReturnType<typeof readOrderState>>;
+  list: InstalledMod[];
+  issues: ReturnType<typeof checkOrder>;
+  depProblems: ReturnType<typeof checkDependencies>;
+};
 
-  const list = await scanMods(modsDir(gamePath), { order });
-  const folders = list.map((m) => m.folder);
-  return {
-    state,
-    list,
-    // 依赖表来自每个 .mod 里作者写的 require / load_after，传给 checkOrder 才能把顺序问题查出来
-    issues: [...checkOrder(state.entries, folders, dependencyMapOf(list)), ...findUnlisted(state.entries, folders)],
-    depProblems: checkDependencies(list),
-  };
+const scanAllInFlight = new Map<string, Promise<ScanAllResult>>();
+
+async function scanAll(gamePath: string): Promise<ScanAllResult> {
+  const key = process.platform === 'win32' ? gamePath.toLowerCase() : gamePath;
+  const existing = scanAllInFlight.get(key);
+  if (existing) return existing;
+
+  const task = (async (): Promise<ScanAllResult> => {
+    const state = await readOrderState(gamePath);
+    const mods = listMods(state.entries);
+    const order = new Map<string, { enabled: boolean; index: number }>();
+    // 重复行不能互相覆盖：位置按第一次出现算（与 checkOrder 一致），任一行启用就算启用
+    mods.forEach((m, index) => {
+      const k = m.name.toLowerCase();
+      const prev = order.get(k);
+      if (prev) prev.enabled = prev.enabled || m.enabled;
+      else order.set(k, { enabled: m.enabled, index });
+    });
+
+    const list = await scanMods(modsDir(gamePath), { order });
+    const folders = list.map((m) => m.folder);
+    return {
+      state,
+      list,
+      // 依赖表来自每个 .mod 里作者写的 require / load_after，传给 checkOrder 才能把顺序问题查出来
+      issues: [...checkOrder(state.entries, folders, dependencyMapOf(list)), ...findUnlisted(state.entries, folders)],
+      depProblems: checkDependencies(list),
+    };
+  })();
+
+  scanAllInFlight.set(key, task);
+  try {
+    return await task;
+  } finally {
+    if (scanAllInFlight.get(key) === task) scanAllInFlight.delete(key);
+  }
 }
 
 /* ---------- 诊断：采集事实 ---------- */
@@ -1065,43 +1079,75 @@ function findPatchTool(root: string): string | null {
   return null;
 }
 
+interface GameRunningStatus {
+  /** 这次查询本身是否可靠完成；tasklist 超时/起不来时为 false */
+  ok: boolean;
+  running: boolean;
+}
+
+let gameRunningProbe: Promise<GameRunningStatus> | null = null;
+
 /**
- * 游戏进程在不在跑。
+ * 查 Darktide.exe 在不在跑。
  *
  * 用系统的 tasklist 而不是引入原生模块：这里只问「Darktide.exe 在不在」，
- * 装一个只读进程名的 C++ 依赖不值得。查不出来时按「没在跑」处理 ——
- * 真在跑的话 dtkit-patch 那步会失败，我们把它的报错原样带出去，比这里卡住强。
+ * 装一个只读进程名的 C++ 依赖不值得。查询本身失败时返回 `{ ok: false }`，
+ * 调用方（启动/切换补丁）沿用原来的保守策略按「没在跑」继续 ——
+ * 真在跑的话后续步骤会失败并把错误带出来；状态轮询则不会因为一次查询失败就乱跳状态。
+ * 同一时刻只允许一个 tasklist 在跑，避免点击检查与后台轮询撞在一起。
  */
-function gameRunning(): Promise<boolean> {
-  return new Promise((resolve) => {
+function checkGameRunning(): Promise<GameRunningStatus> {
+  if (gameRunningProbe) return gameRunningProbe;
+  const task = new Promise<GameRunningStatus>((resolve) => {
     let settled = false;
-    const finish = (value: boolean): void => {
+    const finish = (status: GameRunningStatus): void => {
       if (settled) return;
       settled = true;
-      resolve(value);
+      resolve(status);
     };
     try {
       const child = spawn('tasklist', ['/FI', 'IMAGENAME eq Darktide.exe', '/NH'], { windowsHide: true });
       let out = '';
       const timer = setTimeout(() => {
         child.kill();
-        finish(false);
+        finish({ ok: false, running: false });
       }, 5000);
       child.stdout?.on('data', (chunk) => {
         out += String(chunk);
       });
       child.on('error', () => {
         clearTimeout(timer);
-        finish(false);
+        finish({ ok: false, running: false });
       });
-      child.on('close', () => {
+      child.on('close', (code) => {
         clearTimeout(timer);
-        finish(/darktide\.exe/i.test(out));
+        const hit = tasklistShowsGame(out);
+        finish({ ok: code === 0 || hit, running: hit });
       });
     } catch {
-      finish(false);
+      finish({ ok: false, running: false });
     }
   });
+  gameRunningProbe = task;
+  void task.finally(() => {
+    if (gameRunningProbe === task) gameRunningProbe = null;
+  });
+  return task;
+}
+
+/**
+ * 启动防重入。
+ *
+ * `Darktide.exe` 出现之前有两个空窗期：IPC 正在准备启动，以及交给 Steam / 启动器后
+ * 进程还没起来。前者用 `launchInFlight` 互斥，后者用短冷却兜底，避免快速连点把
+ * 同一个游戏拉两次（`tasklist` 在那个瞬间也还查不到进程）。
+ */
+const LAUNCH_COOLDOWN_MS = 12_000;
+let launchInFlight = false;
+let lastLaunchAt = 0;
+
+async function gameRunning(): Promise<boolean> {
+  return (await checkGameRunning()).running;
 }
 
 /**
@@ -2009,6 +2055,9 @@ function registerIpc(): void {
     return probeGame(gamePath);
   });
 
+  /** 界面轮询用：当前 Darktide.exe 是否在运行。查询失败时 ok=false，界面保持上一次状态 */
+  ipcMain.handle('game:running', async (): Promise<GameRunningStatus> => checkGameRunning());
+
   /**
    * 模组总开关：给 bundle 打补丁 / 撤补丁。
    *
@@ -2070,78 +2119,110 @@ function registerIpc(): void {
    * 拿不到 Steam 编号或者 Steam 没装时才直接跑 binaries/Darktide.exe。
    */
   ipcMain.handle('game:launch', async () => {
-    const { gamePath, skipLauncher } = await loadSettings();
-    if (!gamePath) return { ok: false, message: tm('还没有设置游戏目录', 'No game folder set yet') };
-
-    const exe = join(gamePath, 'binaries', 'Darktide.exe');
-    const probe = await probeGame(gamePath);
-    if (await gameRunning()) {
-      return { ok: false, message: tm('游戏已经在运行了', 'The game is already running'), probe };
+    if (launchInFlight) {
+      return {
+        ok: false,
+        code: 'launching',
+        launching: true,
+        message: tm('正在启动游戏，请稍候再试', 'The game is already starting — please wait'),
+      };
     }
-    if (!existsSync(exe)) {
+    launchInFlight = true;
+    try {
+      const { gamePath, skipLauncher } = await loadSettings();
+      if (!gamePath) return { ok: false, message: tm('还没有设置游戏目录', 'No game folder set yet') };
+
+      const exe = join(gamePath, 'binaries', 'Darktide.exe');
+      const probe = await probeGame(gamePath);
+      if (await gameRunning()) {
+        return {
+          ok: false,
+          code: 'running',
+          running: true,
+          message: tm('游戏已经在运行了，先完全退出再重新启动', 'The game is already running — fully exit it before launching again'),
+          probe,
+        };
+      }
+      // 刚发起过启动但进程还没出现：宁可让用户等两秒，也不要重复拉起第二份
+      if (Date.now() - lastLaunchAt < LAUNCH_COOLDOWN_MS) {
+        return {
+          ok: false,
+          code: 'launching',
+          launching: true,
+          message: tm('刚刚已经发起启动，请等游戏窗口出现，不要重复点击', 'Launch was just requested — wait for the game window instead of clicking again'),
+          probe,
+        };
+      }
+      if (!existsSync(exe)) {
+        return {
+          ok: false,
+          message: tm(
+            '找不到 binaries/Darktide.exe，确认游戏目录选的是根目录',
+            'binaries/Darktide.exe not found — make sure the game folder is the install root',
+          ),
+          probe,
+        };
+      }
+
+      /*
+       * 没勾「跳过启动器」时只走两条路：Steam 启动链接，或官方 launcher/Launcher.exe。
+       * 绝不退回无参数直启 Darktide.exe —— 那等于偷偷跳过启动器，参数不对还会登录后端报错。
+       */
+      const appIdText = await readFile(join(gamePath, 'binaries', 'steam_appid.txt'), 'utf8').catch(() => null);
+      const appId = parseSteamAppId(appIdText);
+      const plan = planGameLaunch({ skipLauncher, appId });
+
+      if (plan === 'direct-exe') {
+        const binariesDir = join(gamePath, 'binaries');
+        try {
+          const child = spawn(exe, SKIP_LAUNCHER_ARGS, { cwd: binariesDir, detached: true, stdio: 'ignore' });
+          // spawn 失败不抛异常，走 error 事件；界面上这时已经提示「已启动」，只能记日志留线索
+          child.on('error', (err) => logWarn('直启 Darktide.exe 失败', { message: err.message }));
+          child.unref();
+          lastLaunchAt = Date.now();
+          logInfo('启动游戏（跳过启动器）', { exe, argCount: SKIP_LAUNCHER_ARGS.length, patched: probe.hasBundlePatch });
+          return { ok: true, via: 'exe', skippedLauncher: true, probe };
+        } catch (err) {
+          logWarn('跳过启动器失败，改用官方启动路径', { message: (err as Error).message });
+        }
+      }
+
+      if (appId) {
+        try {
+          await shell.openExternal(steamLaunchUrl(appId));
+          lastLaunchAt = Date.now();
+          logInfo('启动游戏（Steam）', { appId, patched: probe.hasBundlePatch });
+          return { ok: true, via: 'steam', appId, skippedLauncher: false, probe };
+        } catch (err) {
+          logWarn('Steam 启动失败，改用官方启动器', { message: (err as Error).message });
+        }
+      }
+
+      const launcherExe = join(gamePath, 'launcher', 'Launcher.exe');
+      if (existsSync(launcherExe)) {
+        try {
+          const child = spawn(launcherExe, [], { cwd: dirname(launcherExe), detached: true, stdio: 'ignore' });
+          child.on('error', (err) => logWarn('启动官方启动器失败', { message: err.message }));
+          child.unref();
+          lastLaunchAt = Date.now();
+          logInfo('启动游戏（官方启动器）', { exe: launcherExe, patched: probe.hasBundlePatch });
+          return { ok: true, via: 'exe', skippedLauncher: false, probe };
+        } catch (err) {
+          logWarn('启动官方启动器失败', { message: (err as Error).message });
+        }
+      }
+
       return {
         ok: false,
         message: tm(
-          '找不到 binaries/Darktide.exe，确认游戏目录选的是根目录',
-          'binaries/Darktide.exe not found — make sure the game folder is the install root',
+          '找不到 launcher/Launcher.exe，也没法通过 Steam 启动，稍后重试或取消勾选「跳过启动器」',
+          'launcher/Launcher.exe not found and Steam could not start the game. Try again later or uncheck “Skip launcher”.',
         ),
         probe,
       };
+    } finally {
+      launchInFlight = false;
     }
-
-    /*
-     * 没勾「跳过启动器」时只走两条路：Steam 启动链接，或官方 launcher/Launcher.exe。
-     * 绝不退回无参数直启 Darktide.exe —— 那等于偷偷跳过启动器，参数不对还会登录后端报错。
-     */
-    const appIdText = await readFile(join(gamePath, 'binaries', 'steam_appid.txt'), 'utf8').catch(() => null);
-    const appId = parseSteamAppId(appIdText);
-    const plan = planGameLaunch({ skipLauncher, appId });
-
-    if (plan === 'direct-exe') {
-      const binariesDir = join(gamePath, 'binaries');
-      try {
-        const child = spawn(exe, SKIP_LAUNCHER_ARGS, { cwd: binariesDir, detached: true, stdio: 'ignore' });
-        // spawn 失败不抛异常，走 error 事件；界面上这时已经提示「已启动」，只能记日志留线索
-        child.on('error', (err) => logWarn('直启 Darktide.exe 失败', { message: err.message }));
-        child.unref();
-        logInfo('启动游戏（跳过启动器）', { exe, argCount: SKIP_LAUNCHER_ARGS.length, patched: probe.hasBundlePatch });
-        return { ok: true, via: 'exe', skippedLauncher: true, probe };
-      } catch (err) {
-        logWarn('跳过启动器失败，改用官方启动路径', { message: (err as Error).message });
-      }
-    }
-
-    if (appId) {
-      try {
-        await shell.openExternal(steamLaunchUrl(appId));
-        logInfo('启动游戏（Steam）', { appId, patched: probe.hasBundlePatch });
-        return { ok: true, via: 'steam', appId, skippedLauncher: false, probe };
-      } catch (err) {
-        logWarn('Steam 启动失败，改用官方启动器', { message: (err as Error).message });
-      }
-    }
-
-    const launcherExe = join(gamePath, 'launcher', 'Launcher.exe');
-    if (existsSync(launcherExe)) {
-      try {
-        const child = spawn(launcherExe, [], { cwd: dirname(launcherExe), detached: true, stdio: 'ignore' });
-        child.on('error', (err) => logWarn('启动官方启动器失败', { message: err.message }));
-        child.unref();
-        logInfo('启动游戏（官方启动器）', { exe: launcherExe, patched: probe.hasBundlePatch });
-        return { ok: true, via: 'exe', skippedLauncher: false, probe };
-      } catch (err) {
-        logWarn('启动官方启动器失败', { message: (err as Error).message });
-      }
-    }
-
-    return {
-      ok: false,
-      message: tm(
-        '找不到 launcher/Launcher.exe，也没法通过 Steam 启动，稍后重试或取消勾选「跳过启动器」',
-        'launcher/Launcher.exe not found and Steam could not start the game. Try again later or uncheck “Skip launcher”.',
-      ),
-      probe,
-    };
   });
 
   /** 选一张本地图片当背景：缩到 2000px 宽存成 jpg，再转 data URI 给渲染层 */
@@ -2302,9 +2383,12 @@ function registerIpc(): void {
       const pending = new Set((await readPendingPicks()).items.map((item) => item.folder.toLowerCase()));
       const linked = new Set([...links.keys()].map((folder) => folder.toLowerCase()));
       const misses = await readLinkMisses();
+      const existingFolders = new Set(
+        (await readdir(dir).catch(() => [] as string[])).map((name) => name.toLowerCase()),
+      );
       noResults = misses.filter((item) => {
         const key = item.folder.toLowerCase();
-        return !linked.has(key) && !pending.has(key) && existsSync(join(dir, item.folder));
+        return !linked.has(key) && !pending.has(key) && existingFolders.has(key);
       });
     }
     return { ok: true, links: Object.fromEntries(links), noResults };
@@ -3384,6 +3468,8 @@ function registerIpc(): void {
       addToOrder,
       sources: sources && typeof sources === 'object' ? sources : undefined,
     });
+    // 安装可能覆盖旧目录里的脚本/资源，不能只靠 mtime 判断缓存是否失效
+    invalidateScanCache(modsDir(gamePath));
 
     // 一次拖 10 个进来只成功 3 个时，界面上一行行看太慢，日志里要能一眼看出是哪几个挂了
     for (const r of results) {
@@ -3440,6 +3526,7 @@ function registerIpc(): void {
         gameDir: gamePath,
         trashDir: trashDir(),
       });
+      invalidateScanCache(modsDir(gamePath));
       logInfo(`安装 Mod Loader ${name}`, {
         ok: outcome.ok,
         written: outcome.written,
@@ -3480,7 +3567,12 @@ function registerIpc(): void {
     const { items } = await readPendingPicks();
     const links = await loadModLinks();
     const dir = gamePath ? modsDir(gamePath) : '';
-    const alive = items.filter((item) => !links.has(item.folder) && (!dir || existsSync(join(dir, item.folder))));
+    const existingFolders = dir
+      ? new Set((await readdir(dir).catch(() => [] as string[])).map((name) => name.toLowerCase()))
+      : null;
+    const alive = items.filter(
+      (item) => !links.has(item.folder) && (!existingFolders || existingFolders.has(item.folder.toLowerCase())),
+    );
     return { ok: true, items: alive };
   });
 
@@ -3588,6 +3680,7 @@ function registerIpc(): void {
       logError(`卸载失败 ${folder}`, { error: outcome.error ?? '未说明' });
       return { ok: false, message: outcome.error ?? '卸载失败' };
     }
+    invalidateScanCache(modsDir(gamePath));
 
     // 目录没了，顺序文件里那一行就成了「指向不存在的文件夹」，一起清掉
     const file = orderFile(gamePath);
@@ -3657,6 +3750,7 @@ function registerIpc(): void {
     }
 
     if (orderCleaned) await writeFileAtomic(file, orderText);
+    if (list.length > failed.length) invalidateScanCache(modsDir(gamePath));
 
     // 标签只清掉真删掉的那些，失败的还留着
     const failedFolders = new Set(failed.map((f) => f.folder));

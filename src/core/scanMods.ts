@@ -6,7 +6,7 @@
  */
 import type { Dirent } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import type { InstalledMod } from './types.ts';
 import { EMPTY_DEPENDENCY, parseModDependencies } from './deps.ts';
 import { isSafeModFolderName } from './pathGuard.ts';
@@ -99,17 +99,19 @@ export async function readModInfo(dir: string): Promise<ModInfo> {
   }
 }
 
+const META_NAME_RE = /\bname\s*=\s*["']([^"']{1,120})["']/;
+const META_VERSION_RE = /\bversion\s*=\s*["']([^"']{1,120})["']/;
+const META_AUTHOR_RE = /\bauthor\s*=\s*["']([^"']{1,120})["']/;
+
 /** .mod 是 Lua 表，这里只做浅解析：拿不到就当没有，不猜、不eval */
 export function parseModMeta(source: string): ModMeta {
-  const pick = (key: string): string | null => {
-    const re = new RegExp(`\\b${key}\\s*=\\s*["']([^"']{1,120})["']`);
-    const m = source.match(re);
-    return m ? m[1].trim() : null;
-  };
+  const name = source.match(META_NAME_RE)?.[1]?.trim() ?? null;
+  const version = source.match(META_VERSION_RE)?.[1]?.trim() ?? null;
+  const author = source.match(META_AUTHOR_RE)?.[1]?.trim() ?? null;
   return {
-    name: pick('name'),
-    version: pick('version'),
-    author: pick('author'),
+    name,
+    version,
+    author,
     hasModFile: /\bmod\b/.test(source) || source.length > 0,
   };
 }
@@ -130,25 +132,31 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, worker: (item:
 }
 
 /**
- * 从已读到的目录项里找 `.mod` 和 `info.json`，不再为每个候选名单独 stat。
- * Windows 文件系统不区分大小写，readdir 返回的可能是任意大小写，所以先比原名，
- * 再在 win32 上按小写兜一次；其它平台沿用「任意一个 .mod 兜底」的老逻辑。
+ * 从已读到的目录项里单次遍历找出 `.mod` 文件，不再构造 Map 或反复 stat。
+ * 优先级：精确同名 > 小写/大写同名 > win32 忽略大小写同名 > 任意 .mod 兜底。
  */
 function findModEntry(entries: readonly Dirent[], folder: string): Dirent | null {
-  const exact = new Map<string, Dirent>();
-  for (const entry of entries) exact.set(entry.name, entry);
-  const candidates = [`${folder}.mod`, `${folder.toLowerCase()}.mod`, `${folder.toUpperCase()}.mod`];
-  for (const name of candidates) {
-    const hit = exact.get(name);
-    if (hit && !hit.isDirectory()) return hit;
+  const exactName = `${folder}.mod`;
+  const lowerFolder = folder.toLowerCase();
+  const lowerName = `${lowerFolder}.mod`;
+  const upperName = `${folder.toUpperCase()}.mod`;
+  const isWin = process.platform === 'win32';
+  let lowerHit: Dirent | null = null;
+  let upperHit: Dirent | null = null;
+  let ciHit: Dirent | null = null;
+  let anyMod: Dirent | null = null;
+
+  for (const entry of entries) {
+    if (entry.isDirectory()) continue;
+    const name = entry.name;
+    if (name === exactName) return entry;
+    if (!lowerHit && name === lowerName) lowerHit = entry;
+    else if (!upperHit && name === upperName) upperHit = entry;
+    const nameLower = name.toLowerCase();
+    if (isWin && !ciHit && nameLower === lowerName) ciHit = entry;
+    if (!anyMod && nameLower.endsWith('.mod')) anyMod = entry;
   }
-  if (process.platform === 'win32') {
-    const want = `${folder.toLowerCase()}.mod`;
-    const hit = entries.find((e) => !e.isDirectory() && e.name.toLowerCase() === want);
-    if (hit) return hit;
-  }
-  // 目录名和 .mod 文件名对不上的情况（手动解压很常见），退化成找任意一个 .mod
-  return entries.find((e) => !e.isDirectory() && e.name.toLowerCase().endsWith('.mod')) ?? null;
+  return lowerHit ?? upperHit ?? ciHit ?? anyMod;
 }
 
 function findInfoEntry(entries: readonly Dirent[]): Dirent | null {
@@ -159,19 +167,6 @@ function findInfoEntry(entries: readonly Dirent[]): Dirent | null {
     return entries.find((e) => !e.isDirectory() && e.name.toLowerCase() === 'info.json') ?? null;
   }
   return null;
-}
-
-async function readModInfoFromEntries(
-  dir: string,
-  entries: readonly Dirent[],
-): Promise<ModInfo> {
-  const entry = findInfoEntry(entries);
-  // 通常模组根本没有 info.json：用目录项就能直接跳过，省一次必败的 stat
-  if (!entry) return { ...EMPTY_INFO };
-  const file = join(dir, entry.name);
-  const info = await stat(file).catch(() => null);
-  if (!info || !info.isFile() || info.size === 0 || info.size > INFO_MAX_BYTES) return { ...EMPTY_INFO };
-  return parseModInfoText(await readFile(file, 'utf8').catch(() => ''));
 }
 
 function parseModInfoText(text: string): ModInfo {
@@ -235,25 +230,109 @@ async function measureFromEntries(
   return { fileCount, bytes, truncated };
 }
 
+interface CachedModScan {
+  dirMtimeMs: number;
+  modMtimeMs: number;
+  infoMtimeMs: number;
+  modName: string | null;
+  infoName: string | null;
+  modSize: number;
+  infoSize: number;
+  mod: Omit<InstalledMod, 'enabled' | 'orderIndex'>;
+}
+
+/** 按「目录路径」缓存未变化的模组扫描结果，避免反复 stat 数千个文件 */
+const modScanCache = new Map<string, CachedModScan>();
+/** 每次 invalidate 递增；扫描开始后若发生失效，就不再回填这份旧快照 */
+let scanCacheEpoch = 0;
+
+/** Windows 路径大小写不敏感，统一归一化，避免同一目录缓存两份或失效不掉 */
+function cacheDirKey(dir: string): string {
+  const abs = resolve(dir);
+  return process.platform === 'win32' ? abs.toLowerCase() : abs;
+}
+
+/**
+ * 失效扫描缓存。应用自己安装/卸载/覆盖模组后要调用，
+ * 不能只依赖 mtime —— 覆盖安装或修改子目录里的脚本不一定会改顶层目录 / .mod 的 mtime。
+ */
+export function invalidateScanCache(targetDir?: string): void {
+  scanCacheEpoch += 1;
+  if (!targetDir) {
+    modScanCache.clear();
+    return;
+  }
+  const target = cacheDirKey(targetDir);
+  const prefix = target.endsWith(sep) ? target : `${target}${sep}`;
+  for (const key of modScanCache.keys()) {
+    if (key === target || key.startsWith(prefix)) modScanCache.delete(key);
+  }
+}
+
 async function scanOneMod(modsDir: string, folder: string, options: ScanOptions): Promise<InstalledMod> {
   const dir = join(modsDir, folder);
-  const entries = await readdir(dir, { withFileTypes: true }).catch(() => [] as Dirent[]);
+  const cacheKey = cacheDirKey(dir);
+  const startedEpoch = scanCacheEpoch;
+  const [dirStat, entries] = await Promise.all([
+    stat(dir).catch(() => null),
+    readdir(dir, { withFileTypes: true }).catch(() => [] as Dirent[]),
+  ]);
   const modEntry = findModEntry(entries, folder);
   const modFile = modEntry ? join(dir, modEntry.name) : null;
+  const infoEntry = findInfoEntry(entries);
+  const infoFile = infoEntry ? join(dir, infoEntry.name) : null;
+
+  const [modStat, infoStat] = await Promise.all([
+    modFile ? stat(modFile).catch(() => null) : Promise.resolve(null),
+    infoFile ? stat(infoFile).catch(() => null) : Promise.resolve(null),
+  ]);
+
+  const dirMtimeMs = dirStat?.mtimeMs ?? 0;
+  const modMtimeMs = modStat?.mtimeMs ?? 0;
+  const infoMtimeMs = infoStat?.mtimeMs ?? 0;
+  const modName = modEntry?.name ?? null;
+  const infoName = infoEntry?.name ?? null;
+  const modSize = modStat?.size ?? -1;
+  const infoSize = infoStat?.size ?? -1;
+  const cached = modScanCache.get(cacheKey);
+  const order = options.order.get(folder.toLowerCase());
+
+  if (
+    cached &&
+    dirMtimeMs > 0 &&
+    cached.dirMtimeMs === dirMtimeMs &&
+    cached.modMtimeMs === modMtimeMs &&
+    cached.infoMtimeMs === infoMtimeMs &&
+    cached.modName === modName &&
+    cached.infoName === infoName &&
+    cached.modSize === modSize &&
+    cached.infoSize === infoSize
+  ) {
+    return {
+      ...cached.mod,
+      folder,
+      path: dir,
+      enabled: order?.enabled ?? false,
+      orderIndex: order ? order.index + 1 : null,
+    };
+  }
+
   const source = modFile ? await readFile(modFile, 'utf8').catch(() => '') : '';
   const meta = modFile
     ? parseModMeta(source)
     : { name: null, version: null, author: null, hasModFile: false };
   // .mod 已经读进来了，依赖顺便解析，不额外读盘
   const deps = modFile ? parseModDependencies(source) : { ...EMPTY_DEPENDENCY };
-  const info = await readModInfoFromEntries(dir, entries);
+  const info =
+    infoFile && infoStat && infoStat.isFile() && infoStat.size > 0 && infoStat.size <= INFO_MAX_BYTES
+      ? parseModInfoText(await readFile(infoFile, 'utf8').catch(() => ''))
+      : { ...EMPTY_INFO };
   const size = await measureFromEntries(dir, entries);
 
-  const order = options.order.get(folder.toLowerCase());
   // info.json 是 DML 正式约定的元数据，比 .mod 里零散声明的字面量更靠谱；
   // 两样都没有时只能用目录名顶，但「用 N 网补全」要靠 nameSource 认出这种情况
   const nameSource: 'info' | 'mod' | 'folder' = info.name ? 'info' : meta.name ? 'mod' : 'folder';
-  return {
+  const baseMod: Omit<InstalledMod, 'enabled' | 'orderIndex'> = {
     folder,
     path: dir,
     name: info.name ?? meta.name ?? basename(folder),
@@ -265,11 +344,26 @@ async function scanOneMod(modsDir: string, folder: string, options: ScanOptions)
     hasModFile: Boolean(modFile),
     fileCount: size.fileCount,
     bytes: size.bytes,
-    enabled: order?.enabled ?? false,
-    orderIndex: order ? order.index + 1 : null,
     requires: deps.requires,
     loadAfter: deps.loadAfter,
     loadBefore: deps.loadBefore,
+  };
+  if (dirMtimeMs > 0 && scanCacheEpoch === startedEpoch) {
+    modScanCache.set(cacheKey, {
+      dirMtimeMs,
+      modMtimeMs,
+      infoMtimeMs,
+      modName,
+      infoName,
+      modSize,
+      infoSize,
+      mod: baseMod,
+    });
+  }
+  return {
+    ...baseMod,
+    enabled: order?.enabled ?? false,
+    orderIndex: order ? order.index + 1 : null,
   };
 }
 
@@ -281,6 +375,13 @@ export async function scanMods(modsDir: string, options: ScanOptions): Promise<I
   const folders = dirents
     .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
     .map((d) => d.name);
+  const activeDirs = new Set(folders.map((folder) => cacheDirKey(join(modsDir, folder))));
+  const rootKey = cacheDirKey(modsDir);
+  const rootPrefix = rootKey.endsWith(sep) ? rootKey : `${rootKey}${sep}`;
+  // 清理已删除目录的缓存项，防止长期运行内存增长
+  for (const key of modScanCache.keys()) {
+    if (!activeDirs.has(key) && key.startsWith(rootPrefix)) modScanCache.delete(key);
+  }
   const result = await mapLimit(folders, SCAN_CONCURRENCY, (folder) => scanOneMod(modsDir, folder, options));
 
   // 已登记的按顺序排，未登记的按名字排在后面 —— 用户扫一眼就能发现漏登记的

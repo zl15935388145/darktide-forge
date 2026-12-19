@@ -526,8 +526,20 @@ export interface ForgeApi {
     changed?: boolean;
     probe?: GameProbe;
   }>;
+  /** 当前是否有 Darktide.exe 在运行；ok=false 表示这次查询失败，界面应保持上一次状态 */
+  isGameRunning(): Promise<{ ok: boolean; running: boolean }>;
   /** 启动游戏：优先走 Steam，失败时直启 binaries/Darktide.exe */
-  launchGame(): Promise<{ ok: boolean; message?: string; via?: 'steam' | 'exe'; skippedLauncher?: boolean; appId?: string; probe?: GameProbe }>;
+  launchGame(): Promise<{
+    ok: boolean;
+    message?: string;
+    code?: 'running' | 'launching';
+    running?: boolean;
+    launching?: boolean;
+    via?: 'steam' | 'exe';
+    skippedLauncher?: boolean;
+    appId?: string;
+    probe?: GameProbe;
+  }>;
   scanMods(): Promise<ScanResult>;
   readOrder(): Promise<{ text: string; entries: OrderEntry[] } | null>;
   setEnabled(name: string, enabled: boolean): Promise<{ ok: boolean; message?: string }>;

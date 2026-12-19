@@ -15,7 +15,6 @@ import type {
   LinkCandidateSeed,
   LinkMiss,
   LoaderInstallResult,
-  LogLine,
   ModSource,
   ModUpdateRow,
   ModDbStatus,
@@ -30,8 +29,6 @@ import type {
   RuleFindings,
   RulesStatus,
   Settings,
-  TrashItem,
-  UpdateState,
 } from './types';
 import { glossaryName, shouldTranslateName, tidyNameTranslation, toQueryName } from '../../core/translateName.ts';
 import { modIdFromHomepage } from '../../core/nexusLink.ts';
@@ -40,7 +37,6 @@ import { sortUpdateRows } from '../../core/updates.ts';
 import { isReservedFolder } from '../../core/reserved.ts';
 import { moveMods, type MovePosition } from '../../core/moveMods.ts';
 import { OFFLINE_MODEL_BYTES, formatMb } from '../../core/offlineTranslate.ts';
-import type { ExportModRow } from '../../core/export.ts';
 import {
   NCheckbox,
   NConfigProvider,
@@ -62,12 +58,29 @@ import {
 } from 'naive-ui';
 import { useI18n } from 'vue-i18n';
 import { applyLang, type LangSetting } from './i18n';
-import { tToast } from './i18n/toast';
 import { tLog } from './i18n/log';
 import Icon from './components/Icon.vue';
 import { AppBadge, AppButton, AppDialog, AppPanel, AppSwitch, AppTooltip } from './components/ui';
 import type { IconName } from './components/icons';
-import { changelogOf, changelogSorted, compareVersion, parseReleaseNotes, type ChangeItem, type ChangeKind, type ChangeVersion } from './data/changelog';
+import { PALETTES, THEME_META, buildThemeOverrides, type ThemeName } from './theme/palettes';
+import { noticeTime, toastParts, useToasts } from './composables/useToasts';
+import { useLightbox } from './composables/useLightbox';
+import { useFloatingScrollbar } from './composables/useFloatingScrollbar';
+import { useFileDragDrop } from './composables/useFileDragDrop';
+import { useLogViewer } from './composables/useLogViewer';
+import { useTrash } from './composables/useTrash';
+import { TOUR_DEMO_ORDER, TOUR_DEMO_ROWS, useTour, type TourStep } from './composables/useTour';
+import { fmtBytes, fmtDateTime, logTime } from './utils/format';
+import { useAutoUpdate } from './composables/useAutoUpdate';
+import { EXPORT_ENABLED, useExport, type ExportScope } from './composables/useExport';
+import { useModCovers } from './composables/useModCovers';
+import { useDiskUsage } from './composables/useDiskUsage';
+import { useChangelog } from './composables/useChangelog';
+import { useBulkSelection } from './composables/useBulkSelection';
+import { readJsonCache, safeStorageGet, safeStorageSet, writeJsonCache } from './utils/storage';
+import { useSummaryTranslation } from './composables/useSummaryTranslation';
+import { LANG_OPTIONS, SET_TABS, TOAST_POS, VIEW_KEYS, useSettingsNav, type SetTabKey } from './composables/useSettingsNav';
+import { TRIAL_SAMPLE, useTranslateCenter } from './composables/useTranslateCenter';
 const { t, te, locale } = useI18n();
 /**
  * 界面是不是中文。
@@ -91,399 +104,8 @@ const naiveDateLocale = computed(() => (zhUi.value ? dateZhCN : dateEnUS));
  * 不用把每个颜色在两个 themeOverrides 里各写一遍。
  */
 /** 六套主题：浅色走 naive 自己的亮色主题，其余五套都在深色底上换一份调色板 */
-type ThemeName = 'dark' | 'light' | 'deep' | 'tundra' | 'dusk' | 'sand';
 const currentTheme = computed<ThemeName>(() => (settings.value?.theme ?? 'dark') as ThemeName);
 const naiveTheme = computed(() => (currentTheme.value === 'light' ? null : darkTheme));
-/**
- * Naive 的颜色变量必须给真实色值：它内部会用 seemly 的 rgba() 去推 hover / pressed / 焦点环，
- * 传 var(--panel-2) 这种字符串会直接抛 "Invalid color value"，组件拿不到 CSS 变量就整体塌成 0 尺寸。
- * 所以这里按每套调色板和 style.css 的变量一一对应，主题一换就重新算一份。
- */
-type ForgePalette = {
-  bg: string;
-  panel: string;
-  panel2: string;
-  elev: string;
-  line: string;
-  lineSoft: string;
-  text: string;
-  text2: string;
-  text3: string;
-  brass: string;
-  brass2: string;
-  /** 主按钮上的文字色：暗色下用深色字压金色底，亮色下金色更深，得换成白字 */
-  onBrass: string;
-  ok: string;
-  warn: string;
-  danger: string;
-  dangerText: string;
-  /** 信息色：原来 infoColor 写死 #7196b5，六套主题共用一个蓝，跟配色不搭 */
-  info: string;
-  /** 亮色系标记：悬停/按下要往「更深」走，深色系往「更亮」走 */
-  light?: boolean;
-};
-/* 默认暗色：与 style.css 的 :root 一一对应（帝国军事终端色板） */
-const DARK_PALETTE: ForgePalette = {
-  bg: '#141516',
-  panel: '#1c1e20',
-  panel2: '#242729',
-  elev: '#2d3133',
-  line: '#353a3d',
-  lineSoft: '#2a2e30',
-  text: '#e5e1d8',
-  text2: '#a7a69f',
-  /* 辅助文字：与 style.css 的 --text-3 保持一致（原 #737875 只有 3.7:1） */
-  text3: '#959896',
-  brass: '#d6a34a',
-  brass2: '#e6bd75',
-  onBrass: '#171717',
-  ok: '#6eaa78',
-  warn: '#d6a34a',
-  danger: '#b94b43',
-  dangerText: '#e0938d',
-  info: '#7196b5',
-};
-const LIGHT_PALETTE: ForgePalette = {
-  bg: '#f2f0eb',
-  panel: '#ffffff',
-  panel2: '#faf9f6',
-  elev: '#ffffff',
-  line: '#e2ded5',
-  lineSoft: '#ece8e0',
-  text: '#1d1f23',
-  text2: '#5c6068',
-  text3: '#6a6d74',
-  /* 亮色下的铜色压深：#9a7626 放白字只有 4.21:1；#87661b 白底 5.32、页面底 4.67 */
-  brass: '#87661b',
-  brass2: '#6d5316',
-  onBrass: '#ffffff',
-  ok: '#2f7a58',
-  warn: '#9a6f1d',
-  danger: '#a83f38',
-  dangerText: '#a83f38',
-  info: '#3f6f95',
-  light: true,
-};
-/** 深海：蓝黑底 + 冰蓝强调，冷到发青的那种工业舱室 */
-const DEEP_PALETTE: ForgePalette = {
-  bg: '#080d14',
-  panel: '#0e1620',
-  panel2: '#131d29',
-  elev: '#18242f',
-  line: '#1e2c3a',
-  lineSoft: '#16222e',
-  text: '#dbe6f0',
-  text2: '#93a5b8',
-  text3: '#7d8d9d',
-  brass: '#4f9ec4',
-  brass2: '#7cc2e0',
-  onBrass: '#04141d',
-  ok: '#3f9c7a',
-  warn: '#c9963f',
-  danger: '#c4514a',
-  dangerText: '#e0938d',
-  info: '#5b9ec9',
-};
-/** 苔原：墨绿底 + 苔绿强调，像潮湿的废旧管线 */
-const TUNDRA_PALETTE: ForgePalette = {
-  bg: '#0b100e',
-  panel: '#111815',
-  panel2: '#161f1a',
-  elev: '#1c2721',
-  line: '#24312b',
-  lineSoft: '#1a241f',
-  text: '#e2e8e0',
-  text2: '#9baaa0',
-  text3: '#818f88',
-  brass: '#9ab55e',
-  brass2: '#b8d17e',
-  onBrass: '#10180c',
-  ok: '#4f9070',
-  warn: '#c9a94f',
-  danger: '#c4544a',
-  dangerText: '#e0938d',
-  info: '#6a9bb5',
-};
-/** 暮紫：紫黑底 + 紫罗兰强调，尽头是亚空间的颜色 */
-const DUSK_PALETTE: ForgePalette = {
-  bg: '#0e0a14',
-  panel: '#16101f',
-  panel2: '#1c1526',
-  elev: '#241b30',
-  line: '#2e2439',
-  lineSoft: '#241c2e',
-  text: '#e8e2f0',
-  text2: '#a89db8',
-  text3: '#8e849f',
-  brass: '#a07fd0',
-  brass2: '#c0a2e6',
-  onBrass: '#14091f',
-  ok: '#4f9c80',
-  warn: '#c9963f',
-  danger: '#c4514a',
-  dangerText: '#e0938d',
-  info: '#8195c9',
-};
-/** 暖沙：暗褐底 + 沙金强调，比默认的铜色更暖更旧 */
-const SAND_PALETTE: ForgePalette = {
-  bg: '#12100c',
-  panel: '#1a1712',
-  panel2: '#211d17',
-  elev: '#2a251d',
-  line: '#332d24',
-  lineSoft: '#29241c',
-  text: '#ece5d8',
-  text2: '#b0a692',
-  text3: '#948e82',
-  brass: '#d3a95a',
-  brass2: '#e8c684',
-  onBrass: '#1a1408',
-  ok: '#6d9a72',
-  warn: '#d0a24f',
-  danger: '#c0604f',
-  dangerText: '#e89a8c',
-  info: '#7d97ad',
-};
-const PALETTES: Record<ThemeName, ForgePalette> = {
-  dark: DARK_PALETTE,
-  light: LIGHT_PALETTE,
-  deep: DEEP_PALETTE,
-  tundra: TUNDRA_PALETTE,
-  dusk: DUSK_PALETTE,
-  sand: SAND_PALETTE,
-};
-/** hex → rgba 字符串：危险按钮要按当前主题的红算半透明底，不能写死 */
-function rgbaOf(hex: string, alpha: number): string {
-  const h = hex.replace('#', '');
-  const r = parseInt(h.slice(0, 2), 16);
-  const g = parseInt(h.slice(2, 4), 16);
-  const b = parseInt(h.slice(4, 6), 16);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
-/**
- * 按比例把颜色推向黑 / 白。
- * Naive 只收真实色值（不认 var()），而 hover / pressed 两档要跟每套调色板走，
- * 所以这里统一算一遍：六套主题不用各自维护三份铜色。
- */
-function shadeOf(hex: string, amount: number): string {
-  const h = hex.replace('#', '');
-  const mix = (c: string): number => Math.round(parseInt(c, 16) * (1 - amount));
-  return `#${[mix(h.slice(0, 2)), mix(h.slice(2, 4)), mix(h.slice(4, 6))]
-    .map((n) => n.toString(16).padStart(2, '0'))
-    .join('')}`;
-}
-function lightenOf(hex: string, amount: number): string {
-  const h = hex.replace('#', '');
-  const mix = (c: string): number => {
-    const v = parseInt(c, 16);
-    return Math.round(v + (255 - v) * amount);
-  };
-  return `#${[mix(h.slice(0, 2)), mix(h.slice(2, 4)), mix(h.slice(4, 6))]
-    .map((n) => n.toString(16).padStart(2, '0'))
-    .join('')}`;
-}
-function buildThemeOverrides(p: ForgePalette): GlobalThemeOverrides {
-  /* 主色三档：深色主题悬停提亮、按下压暗；亮色主题反过来 ——
-     亮色底上的铜色已经压得很深，再提亮会掉到 4.5:1 以下，所以悬停也往深走。
-     按下只压 10%：原来压 16%，暮紫按下态上的深色字只剩 4.35:1 */
-  const brassHover = p.light ? shadeOf(p.brass, 0.1) : lightenOf(p.brass, 0.12);
-  const brassPressed = p.light ? shadeOf(p.brass, 0.2) : shadeOf(p.brass, 0.1);
-  return {
-    common: {
-      primaryColor: p.brass,
-      primaryColorHover: brassHover,
-      primaryColorPressed: brassPressed,
-      primaryColorSuppl: brassHover,
-      infoColor: p.info,
-      successColor: p.ok,
-      warningColor: p.warn,
-      errorColor: p.danger,
-      bodyColor: p.bg,
-      cardColor: p.panel,
-      modalColor: p.elev,
-      popoverColor: p.elev,
-      tableColor: p.panel,
-      inputColor: p.panel2,
-      actionColor: p.panel2,
-      borderColor: p.line,
-      dividerColor: p.lineSoft,
-      hoverColor: p.elev,
-      textColorBase: p.text,
-      textColor1: p.text,
-      textColor2: p.text2,
-      textColor3: p.text3,
-      textColorDisabled: p.text3,
-      placeholderColor: p.text3,
-      // 面板 5~7px、按钮 4~6px：全局取 6px，按钮再单独收到 5px
-      borderRadius: '6px',
-      fontSize: '13px',
-    },
-    Button: {
-      /* 三档尺寸（UX 规范）：XS 26 表格内 / SM 30 工具栏 / MD 34 常规
-       * 规范写 MD 38，但本项目工具栏和行内按钮密集，34 是既能撑起层级、
-       * 又不会把 46px 的工具栏和 56px 的列表行顶掉的高度 */
-      heightTiny: '26px',
-      heightSmall: '30px',
-      heightMedium: '34px',
-      paddingTiny: '0 10px',
-      paddingSmall: '0 12px',
-      paddingMedium: '0 14px',
-      fontSizeTiny: '12px',
-      fontSizeSmall: '12.5px',
-      fontSizeMedium: '13px',
-      borderRadiusTiny: '5px',
-      borderRadiusSmall: '5px',
-      borderRadiusMedium: '5px',
-      fontWeight: '500',
-      /* 次要按钮：深灰底 + 明确描边，不跟主按钮抢焦点 */
-      color: p.panel2,
-      colorHover: p.elev,
-      colorPressed: p.line,
-      colorFocus: p.elev,
-      textColor: p.text,
-      textColorHover: p.text,
-      textColorPressed: p.text,
-      textColorFocus: p.text,
-      border: `1px solid ${p.line}`,
-      borderHover: `1px solid ${p.text3}`,
-      borderPressed: `1px solid ${p.text3}`,
-      borderFocus: `1px solid ${p.brass}`,
-      textColorDisabled: p.text3,
-      colorDisabled: p.panel2,
-      borderDisabled: `1px dashed ${p.lineSoft}`,
-      /* 主按钮：铜色纯底 + 深色字（亮色主题下改白字），保证 4.5:1 以上对比度 */
-      textColorPrimary: p.onBrass,
-      textColorPrimaryHover: p.onBrass,
-      textColorPrimaryPressed: p.onBrass,
-      textColorPrimaryFocus: p.onBrass,
-      /* 危险按钮：半透明红底 + 主题红字，卸载这类不可逆动作要一眼区分 */
-      colorError: rgbaOf(p.danger, 0.12),
-      colorErrorHover: rgbaOf(p.danger, 0.2),
-      colorErrorPressed: rgbaOf(p.danger, 0.22),
-      colorErrorFocus: rgbaOf(p.danger, 0.2),
-      colorErrorSuppl: rgbaOf(p.danger, 0.2),
-      borderError: `1px solid ${p.danger}`,
-      borderErrorHover: `1px solid ${p.danger}`,
-      borderErrorPressed: `1px solid ${p.danger}`,
-      borderErrorFocus: `1px solid ${p.danger}`,
-      textColorError: p.dangerText,
-      textColorErrorHover: p.dangerText,
-      textColorErrorPressed: p.dangerText,
-      textColorErrorFocus: p.dangerText,
-    },
-    Input: {
-      color: p.panel2,
-      colorFocus: p.panel2,
-      border: `1px solid ${p.line}`,
-      borderHover: `1px solid ${p.brass}`,
-      borderFocus: `1px solid ${p.brass}`,
-      textColor: p.text,
-      placeholderColor: p.text3,
-      caretColor: p.brass,
-      heightMedium: '30px',
-      heightSmall: '26px',
-      borderRadius: '5px',
-      fontSizeMedium: '13px',
-      fontSizeSmall: '12px',
-    },
-    Select: {
-      peers: {
-        InternalSelection: {
-          color: p.panel2,
-          colorActive: p.panel2,
-          border: `1px solid ${p.line}`,
-          borderHover: `1px solid ${p.brass}`,
-          borderActive: `1px solid ${p.brass}`,
-          borderFocus: `1px solid ${p.brass}`,
-          textColor: p.text,
-          placeholderColor: p.text3,
-          arrowColor: p.text3,
-          heightMedium: '26px',
-          heightSmall: '26px',
-          borderRadius: '5px',
-          fontSizeMedium: '12px',
-          fontSizeSmall: '12px',
-        },
-        InternalSelectMenu: {
-          color: p.elev,
-          optionTextColor: p.text2,
-          optionTextColorActive: p.brass,
-          optionColorPending: p.panel2,
-          borderRadius: '6px',
-        },
-      },
-    },
-    Checkbox: {
-      color: p.panel2,
-      colorChecked: p.brass,
-      border: `1px solid ${p.line}`,
-      borderChecked: `1px solid ${p.brass}`,
-      checkMarkColor: p.onBrass,
-      textColor: p.text,
-      sizeMedium: '15px',
-      sizeSmall: '14px',
-      borderRadius: '3px',
-    },
-    Switch: {
-      /* 滑块用近白：开关的「开/关」不能只靠轨道颜色，滑块位置 + 明暗对比才算清楚。
-         不用纯白，暗色下纯白圆点太跳，会跟主按钮抢注意力。 */
-      railColor: p.line,
-      railColorActive: p.brass,
-      buttonColor: '#d8d3c7',
-      buttonBoxShadow: `0 1px 2px rgba(0, 0, 0, ${p.bg === '#f2f0eb' ? 0.18 : 0.45})`,
-    },
-    // 配额条：轨道要明确一个底色，默认的浅灰在暗色主题下几乎看不见
-    Progress: {
-      railColor: p.line,
-      fillColor: p.brass,
-    },
-    // 行尾「⋯」下拉：naive 默认那块灰面板和这里的暗面 + 铜色高亮差得远，按项目调色板改一遍。
-    // 内边距 / 圆角 / 描边交给 style.css 里的 .n-dropdown-menu 统一，这里只管颜色
-    Dropdown: {
-      color: p.elev,
-      optionColorHover: p.panel2,
-      optionColorActive: rgbaOf(p.brass, 0.16),
-      optionTextColor: p.text2,
-      optionTextColorHover: p.text,
-      optionTextColorActive: p.brass,
-      dividerColor: p.lineSoft,
-      borderRadius: '6px',
-      fontSizeMedium: '12.5px',
-    },
-    /* 弹窗：浮层比内容面板亮一档，标题与内容之间靠分隔线切开（style.css 里补） */
-    Dialog: {
-      color: p.elev,
-      titleTextColor: p.text,
-      textColor: p.text2,
-      borderRadius: '7px',
-      padding: '18px 20px',
-      iconSize: '22px',
-    },
-    /* 浮层提示：小一号圆角，背景与弹窗同层 */
-    Popover: {
-      color: p.elev,
-      textColor: p.text2,
-      borderRadius: '6px',
-      padding: '8px 11px',
-      fontSize: '12.5px',
-    },
-    Tooltip: {
-      color: p.elev,
-      textColor: p.text,
-      borderRadius: '5px',
-      padding: '6px 9px',
-      fontSize: '12px',
-    },
-    Tag: {
-      color: p.panel2,
-      textColor: p.text2,
-      border: `1px solid ${p.line}`,
-      borderRadius: '4px',
-      heightSmall: '20px',
-      fontSizeSmall: '11px',
-    },
-  };
-}
 const themeOverrides = computed<GlobalThemeOverrides>(() => buildThemeOverrides(PALETTES[currentTheme.value]));
 const view = ref<'installed' | 'order' | 'browse' | 'diag' | 'translate' | 'settings'>('installed');
 const settings = ref<Settings | null>(null);
@@ -500,82 +122,19 @@ watch(selected, () => {
     if (detailScroll.value) detailScroll.value.scrollTop = 0;
   });
   // 换模组时把灯箱关掉，否则还停在上一个的封面上
-  lightboxAnim?.cancel();
-  lightboxAnim = null;
-  lightboxSrc.value = null;
-  lightboxLabel.value = null;
-  lightboxOrigin.value = null;
+  resetLightbox();
 });
 /** 详情封面放大：存当前放大的图地址；fit 为 true 表示整图适配屏幕，点一下切成原尺寸可拖看 */
-const lightboxSrc = ref<string | null>(null);
-const lightboxFit = ref(true);
-/** 灯箱底部显示的名字：从候选/待挑弹窗点开时没有选中模组，由调用方把这一行的名字传进来 */
-const lightboxLabel = ref<string | null>(null);
-/** 打开灯箱时被点的那块缩略图的位置：灯箱从它这里放大出来（emil-apple-design › 空间一致性：从触发源出发） */
-type LightboxOrigin = { left: number; top: number; width: number; height: number };
-const lightboxOrigin = ref<LightboxOrigin | null>(null);
-const lightboxImgEl = ref<HTMLImageElement | null>(null);
-let lightboxAnim: Animation | null = null;
-function openLightbox(src: string | undefined, label?: string, from?: EventTarget | null): void {
-  if (!src) return;
-  const host = from instanceof Element ? from : document.activeElement instanceof Element ? document.activeElement : null;
-  const rect = host?.getBoundingClientRect();
-  lightboxOrigin.value =
-    rect && rect.width > 2 && rect.height > 2
-      ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
-      : null;
-  lightboxSrc.value = src;
-  lightboxFit.value = true;
-  lightboxLabel.value = label ?? null;
-}
-function closeLightbox(): void {
-  lightboxAnim?.cancel();
-  lightboxAnim = null;
-  lightboxSrc.value = null;
-  lightboxLabel.value = null;
-}
-// 灯箱出场：从被点缩略图的位置/大小放大到屏幕中央的最终尺寸（FLIP，只动 transform/opacity，走合成层）。
-// 用 Web Animations 而不是 CSS transition：中途关掉时 cancel() 即可打断，不会出现「动画抢着把图再弹回来」。
-watch(lightboxSrc, async (src) => {
-  if (!src) return;
-  const origin = lightboxOrigin.value;
-  if (!origin) return;
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  await nextTick();
-  const img = lightboxImgEl.value;
-  if (!img) return;
-  if (!(img.complete && img.naturalWidth > 0)) {
-    // 等原图尺寸落定再量最终位置；最多等 320ms，网络慢就直接按当前位置淡入，不拖住交互
-    await new Promise<void>((resolve) => {
-      const done = (): void => {
-        img.removeEventListener('load', done);
-        img.removeEventListener('error', done);
-        resolve();
-      };
-      img.addEventListener('load', done);
-      img.addEventListener('error', done);
-      setTimeout(done, 320);
-    });
-  }
-  if (lightboxSrc.value !== src) return;
-  const box = img.getBoundingClientRect();
-  if (box.width <= 0 || box.height <= 0) return;
-  const dx = origin.left + origin.width / 2 - (box.left + box.width / 2);
-  const dy = origin.top + origin.height / 2 - (box.top + box.height / 2);
-  // 方形缩略图放到宽幅封面时宽高比不同：取较小比例（等比缩放），让它从缩略图那一块「长」出来且不拉变形
-  const scale = Math.max(0.06, Math.min(origin.width / box.width, origin.height / box.height));
-  lightboxAnim?.cancel();
-  lightboxAnim = img.animate(
-    [
-      { transform: `translate(${dx}px, ${dy}px) scale(${scale})`, opacity: 0.35 },
-      { transform: 'translate(0, 0) scale(1)', opacity: 1 },
-    ],
-    { duration: 260, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' },
-  );
-  lightboxAnim.onfinish = () => {
-    lightboxAnim = null;
-  };
-});
+const {
+  lightboxSrc,
+  lightboxFit,
+  lightboxLabel,
+  lightboxImgEl,
+  openLightbox,
+  closeLightbox,
+  resetLightbox,
+  dispose: disposeLightbox,
+} = useLightbox();
 const loading = ref(false);
 const query = ref('');
 /** 安装是两段式的：先批量体检，用户勾选确认后才逐个落盘 */
@@ -1067,110 +626,19 @@ function hideCover(id: number) {
  * 所以改成「按条堆叠、各自计时消失」：成功 3 秒、错误 8 秒（要看清原因），
  * 右上角小 × 可以手动关掉。最多同时留 6 条，超过就从最旧的开始丢。
  */
-interface ToastItem {
-  id: number;
-  text: string;
-  /* ok 成功 / warn 需要留意 / err 失败 / info 中性说明（四个色调各自有图标） */
-  type: 'ok' | 'warn' | 'err' | 'info';
-  /** 这条一共活多久（毫秒）：进度条时长和自动消失都按它算 */
-  life: number;
-}
-const toasts = ref<ToastItem[]>([]);
-let toastSeq = 0;
-/**
- * 计时器单独放，不塞进响应式对象：
- * 悬停/移开会反复改它，塞进去等于每次鼠标划过都触发一轮无关重渲染。
- */
-const toastTimers = new Map<number, { timer: number; left: number; at: number }>();
-function armToast(id: number, ms: number): void {
-  toastTimers.set(id, { timer: window.setTimeout(() => dropToast(id), ms), left: ms, at: performance.now() });
-}
-function dropToast(id: number): void {
-  const rec = toastTimers.get(id);
-  if (rec) {
-    window.clearTimeout(rec.timer);
-    toastTimers.delete(id);
-  }
-  toasts.value = toasts.value.filter((t) => t.id !== id);
-}
-/* 鼠标停在某条通知上：条子读着读着突然消失最烦，这时连计时带进度条一起冻住。
-   进度条是靠 CSS 的 :hover 暂停的，这里只负责把「还剩多久」算准 */
-function pauseToast(id: number): void {
-  const rec = toastTimers.get(id);
-  if (!rec) return;
-  window.clearTimeout(rec.timer);
-  rec.left = Math.max(0, rec.left - (performance.now() - rec.at));
-  rec.timer = 0;
-}
-function resumeToast(id: number): void {
-  const rec = toastTimers.get(id);
-  if (!rec || rec.timer) return;
-  if (rec.left <= 0) {
-    dropToast(id);
-    return;
-  }
-  rec.at = performance.now();
-  rec.timer = window.setTimeout(() => dropToast(id), rec.left);
-}
-/* ---------------- 通知中心 ----------------
- * 通知条自己会消失，但「刚才到底成没成功」这种信息过了三秒就找不回来了。
- * 标题栏留一个铃铛，按时间倒序列出本次运行的所有提示，关掉条子也还在。
- */
-interface NoticeItem {
-  id: number;
-  text: string;
-  type: ToastItem['type'];
-  /** 弹出的时刻（毫秒时间戳），面板里按它排序和显示时间 */
-  at: number;
-  read: boolean;
-}
-const notices = ref<NoticeItem[]>([]);
-const noticesOpen = ref(false);
-const unreadCount = computed(() => notices.value.filter((n) => !n.read).length);
-function openNotices(show: boolean): void {
-  noticesOpen.value = show;
-  // 打开即视为已读，铃铛上的红点只提示「你又错过了几条」
-  if (show && unreadCount.value > 0) notices.value = notices.value.map((n) => ({ ...n, read: true }));
-}
-function clearNotices(): void {
-  notices.value = [];
-}
-function noticeTime(at: number): string {
-  const d = new Date(at);
-  const p = (n: number): string => String(n).padStart(2, '0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-}
-/**
- * 通知里的关键字高亮：调用方用 **关键字** 标出来，这里切成小段渲染。
- * 长句里夹着模组名、依赖名时，光靠读一长串文字很难一眼挑出重点，
- * 而全部加粗等于没加粗 —— 只标真正要用户去找的那几个词。
- * 不用 v-html：模组名、目录名都是外部数据，拼 HTML 既不安全也没必要。
- */
-function toastParts(text: string): { text: string; hit: boolean }[] {
-  const out: { text: string; hit: boolean }[] = [];
-  const re = /\*\*(.+?)\*\*/g;
-  let last = 0;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    if (m.index > last) out.push({ text: text.slice(last, m.index), hit: false });
-    out.push({ text: m[1], hit: true });
-    last = m.index + m[0].length;
-  }
-  if (last < text.length) out.push({ text: text.slice(last), hit: false });
-  return out.length > 0 ? out : [{ text, hit: false }];
-}
-function notify(text: string, type: 'ok' | 'warn' | 'err' | 'info' = 'ok', ms?: number): void {
-  const id = ++toastSeq;
-  // 提示语在调用点写的还是中文（一百多处，逐句改 key 得不偿失），
-  // 英文环境在这里按词典整句翻一次；查不到就保持原样。
-  const shown = tToast(text, locale.value);
-  const life = ms ?? (type === 'err' ? 8000 : 3000);
-  // 同时最多留 6 条，超过就从最旧的丢；被挤掉的连计时器一起收走
-  for (const old of toasts.value.slice(0, Math.max(0, toasts.value.length - 5))) dropToast(old.id);
-  toasts.value = [...toasts.value, { id, text: shown, type, life }];
-  armToast(id, life);
-  notices.value = [{ id, text: shown, type, at: Date.now(), read: noticesOpen.value }, ...notices.value].slice(0, 200);
-}
+const {
+  toasts,
+  dropToast,
+  pauseToast,
+  resumeToast,
+  notices,
+  noticesOpen,
+  unreadCount,
+  openNotices,
+  clearNotices,
+  notify,
+  dispose: disposeToasts,
+} = useToasts(locale);
 /* ---------------- 已安装页：筛选与排序 ----------------
  * 筛选和排序都在 `filtered` 这一处生效，列表和卡片共用同一份结果，
  * 不会出现「列表看着少了几个、卡片还是全的」这种两套账。
@@ -1240,23 +708,23 @@ const MOD_SORTS: { key: ModSortKey; label: string }[] = [
 ];
 /** 存的可能是旧版本留下的脏值，认不出来的当没设过，不要因此白屏 */
 function pickStored<T extends string>(key: string, allowed: Set<string>, fallback: T): T {
-  const raw = localStorage.getItem(key);
+  const raw = safeStorageGet(key);
   return raw !== null && allowed.has(raw) ? (raw as T) : fallback;
 }
 const modFilter = ref<ModFilterKey>(
   pickStored('forge:modFilter', new Set(MOD_FILTERS.map((f) => f.key)), 'all'),
 );
-const modAuthor = ref<string>(localStorage.getItem('forge:modAuthor') ?? '');
-const storedSort = localStorage.getItem('forge:sortKey') ?? '';
+const modAuthor = ref<string>(safeStorageGet('forge:modAuthor') ?? '');
+const storedSort = safeStorageGet('forge:sortKey') ?? '';
 const sortKey = ref<ModSortKey | null>(
   MOD_SORTS.some((s) => s.key === storedSort) ? (storedSort as ModSortKey) : null,
 );
-const sortDir = ref<'asc' | 'desc'>(localStorage.getItem('forge:sortDir') === 'desc' ? 'desc' : 'asc');
+const sortDir = ref<'asc' | 'desc'>(safeStorageGet('forge:sortDir') === 'desc' ? 'desc' : 'asc');
 watch([modFilter, modAuthor, sortKey, sortDir], () => {
-  localStorage.setItem('forge:modFilter', modFilter.value);
-  localStorage.setItem('forge:modAuthor', modAuthor.value);
-  localStorage.setItem('forge:sortKey', sortKey.value ?? '');
-  localStorage.setItem('forge:sortDir', sortDir.value);
+  safeStorageSet('forge:modFilter', modFilter.value);
+  safeStorageSet('forge:modAuthor', modAuthor.value);
+  safeStorageSet('forge:sortKey', sortKey.value ?? '');
+  safeStorageSet('forge:sortDir', sortDir.value);
 });
 /** 作者列里显示「—」的那种，筛选时归到「未标注」，不然它是一堆空字符串没人能选 */
 function authorOf(mod: InstalledMod): string {
@@ -1443,73 +911,17 @@ const selectedMod = computed(() => mods.value.find((m) => m.folder === selected.
  * 这里把原生条宽度归零，自己画一根不占位置的浮动条：位置和长度按 scrollTop 换算，
  * 鼠标进列表、滚动或拖动时露出来，停下 0.9 秒自己淡出。
  */
-const tbodyEl = ref<HTMLElement | null>(null);
-/**
- * 浮动滚动条走命令式 DOM 操作，不进响应式。
- * 以前每次 scroll 都改一个 ref，Scroll 一帧触发一次整页（110 行）重渲染，
- * 实测滚十次要 600ms+；现在只改这一根条的 style 和 class，Vue 一点活都不用干。
- */
-const tbodySbEl = ref<HTMLElement | null>(null);
-let sbIdleTimer = 0;
-let sbDragging = false;
-let sbDragStart = { y: 0, top: 0 };
-function tableSbMetrics(): { view: number; total: number; height: number; track: number } | null {
-  const el = tbodyEl.value;
-  if (!el) return null;
-  const view = el.clientHeight;
-  const total = el.scrollHeight;
-  if (view <= 0 || total <= view + 1) return null;
-  const height = Math.max(30, Math.round((view / total) * view));
-  return { view, total, height, track: view - height };
-}
-function syncTableSb(): void {
-  const el = tbodyEl.value;
-  const sb = tbodySbEl.value;
-  if (!sb) return;
-  const m = tableSbMetrics();
-  if (!el || !m) {
-    sb.classList.remove('on', 'dragging');
-    return;
-  }
-  const progress = el.scrollTop / (m.total - m.view);
-  sb.style.top = `${el.offsetTop + Math.round(progress * m.track)}px`;
-  sb.style.height = `${m.height}px`;
-}
-function pokeTableSb(): void {
-  syncTableSb();
-  const sb = tbodySbEl.value;
-  if (!sb || !tableSbMetrics()) return;
-  sb.classList.add('on');
-  window.clearTimeout(sbIdleTimer);
-  sbIdleTimer = window.setTimeout(() => {
-    if (!sbDragging) tbodySbEl.value?.classList.remove('on');
-  }, 900);
-}
-function startSbDrag(event: PointerEvent): void {
-  const el = tbodyEl.value;
-  if (!el) return;
-  sbDragging = true;
-  tbodySbEl.value?.classList.add('on', 'dragging');
-  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-  sbDragStart = { y: event.clientY, top: el.scrollTop };
-  event.preventDefault();
-}
-function onSbDrag(event: PointerEvent): void {
-  if (!sbDragging) return;
-  const el = tbodyEl.value;
-  const m = tableSbMetrics();
-  if (!el || !m || m.track <= 0) return;
-  el.scrollTop = sbDragStart.top + ((event.clientY - sbDragStart.y) / m.track) * (m.total - m.view);
-  syncTableSb();
-}
-function endSbDrag(): void {
-  if (!sbDragging) return;
-  sbDragging = false;
-  tbodySbEl.value?.classList.remove('dragging');
-  pokeTableSb();
-}
-// 行数一变长度就得重算；窗口 / 面板 / 缩放引起的高度变化交给 ResizeObserver（见 onMounted）
-let sbResizeObserver: ResizeObserver | null = null;
+const {
+  tbodyEl,
+  tbodySbEl,
+  syncTableSb,
+  pokeTableSb,
+  startSbDrag,
+  onSbDrag,
+  endSbDrag,
+  attachResizeObserver: attachTableSb,
+  dispose: disposeTableSb,
+} = useFloatingScrollbar();
 const orderMods = computed(() => entries.value.filter((e) => e.kind === 'mod'));
 const errorCount = computed(() => issues.value.filter((i) => i.level === 'error').length);
 /**
@@ -1833,56 +1245,17 @@ async function applyUpdate(mod: InstalledMod): Promise<void> {
   notify(result.message ?? '已经开始下载');
 }
 /* ---------------- 回收站 ---------------- */
-const trashItems = ref<TrashItem[]>([]);
-const trashBytes = ref(0);
-const trashDirPath = ref('');
-const trashBusy = ref(false);
-/** 两段确认的状态：null 表示没在确认，'all' 表示全部清空，否则是某个目录名 */
-const trashConfirm = ref<string | null>(null);
-async function loadTrash(): Promise<void> {
-  trashBusy.value = true;
-  try {
-    const result = await window.api.trashList();
-    trashItems.value = result.items ?? [];
-    trashBytes.value = result.bytes ?? 0;
-    trashDirPath.value = result.dir ?? '';
-  } catch {
-    // 读不到就当空的：这一块是辅助信息，不该挡住设置页其他功能
-    trashItems.value = [];
-    trashBytes.value = 0;
-  } finally {
-    trashBusy.value = false;
-  }
-}
-/** 真正执行删除；调用前界面已经让用户确认过一次 */
-async function doClearTrash(name?: string): Promise<void> {
-  trashConfirm.value = null;
-  trashBusy.value = true;
-  try {
-    const result = await window.api.trashClear(name);
-    if (!result.ok) {
-      notify(result.message ?? '清空失败', 'err');
-      return;
-    }
-    notify(`已删除 ${result.removed} 个旧版本目录（${fmtBytes(result.bytes)}）`);
-    await loadTrash();
-    // 诊断页的「回收站里有 N 个」也要跟着变，下次进诊断会重新采集，这里不用管
-  } finally {
-    trashBusy.value = false;
-  }
-}
-async function openTrash(): Promise<void> {
-  const result = await window.api.trashOpen();
-  if (!result.ok) notify(result.message ?? '打不开目录', 'err');
-}
-/** 回收站目录名的 mtime 就是挪进来的时间；规则包时间也共用这套本地时区格式，显示到分钟 */
-function fmtDateTime(at: number): string {
-  if (!at) return '—';
-  const d = new Date(at);
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-const trashTime = fmtDateTime;
+const {
+  trashItems,
+  trashBytes,
+  trashDirPath,
+  trashBusy,
+  trashConfirm,
+  trashTime,
+  loadTrash,
+  doClearTrash,
+  openTrash,
+} = useTrash(notify);
 // 进设置页才读回收站：卸载 / 覆盖安装会让内容变，但用户不在这一页时没必要盯着
 watch(view, (value) => {
   if (value === 'settings') {
@@ -2578,87 +1951,24 @@ function openDiagnose(): void {
   startLogTimer();
 }
 /* ---------- 日志 ---------- */
-const logLines = ref<LogLine[]>([]);
-const logLevel = ref<'all' | 'warn' | 'error'>('all');
-const logDir = ref('');
-const logBytes = ref(0);
-const logFileCount = ref(0);
-/** 完整文件模式下显示原始行文本；null 表示看内存缓冲 */
-const logFull = ref<string[] | null>(null);
-const confirmClearLog = ref(false);
-let logTimer: number | null = null;
-const logFiltered = computed(() => {
-  if (logLevel.value === 'all') return logLines.value;
-  if (logLevel.value === 'warn') return logLines.value.filter((l) => l.level === 'warn' || l.level === 'error');
-  return logLines.value.filter((l) => l.level === 'error');
-});
-function startLogTimer(): void {
-  stopLogTimer();
-  // 日志在界面上是「看着它涨」的东西，2.5 秒刷新一次足够，也不会跟下载进度抢 CPU
-  logTimer = window.setInterval(() => {
-    if (view.value === 'diag' && !logFull.value) void refreshLogs();
-  }, 2500);
-}
-function stopLogTimer(): void {
-  if (logTimer !== null) {
-    window.clearInterval(logTimer);
-    logTimer = null;
-  }
-}
-async function refreshLogs(): Promise<void> {
-  const tail = await window.api.logTail(200);
-  if (tail.ok) {
-    logLines.value = tail.lines ?? [];
-    logDir.value = tail.dir ?? logDir.value;
-  }
-  const stats = await window.api.logStats();
-  if (stats.ok) {
-    logBytes.value = stats.bytes;
-    logFileCount.value = stats.files.length;
-    logDir.value = stats.dir;
-  }
-}
-async function showFullLog(): Promise<void> {
-  const result = await window.api.logRead(1000);
-  if (!result.ok) {
-    notify(result.message ?? '读取日志失败', 'err');
-    return;
-  }
-  logFull.value = result.lines ?? [];
-}
-function backToTail(): void {
-  logFull.value = null;
-  void refreshLogs();
-}
-async function openLogDir(): Promise<void> {
-  const result = await window.api.logOpenDir();
-  if (!result.ok) notify('打不开日志目录', 'err');
-}
-async function clearTodayLog(): Promise<void> {
-  const result = await window.api.logClear();
-  confirmClearLog.value = false;
-  if (!result.ok) {
-    notify(result.message ?? '清空失败', 'err');
-    return;
-  }
-  logFull.value = null;
-  await refreshLogs();
-  notify('今天的日志已清空');
-}
-/** 日志行里的时间只取时:分:秒，日期在标题上已经有了 */
-function logTime(at: string): string {
-  const d = new Date(at);
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-function fmtBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  // 磁盘容量动辄几百 GB，只到 MB 会变成「771644.3 MB」这种读不出量级的数字
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  if (bytes < 1024 ** 4) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-  return `${(bytes / 1024 ** 4).toFixed(2)} TB`;
-}
+let onboardTimer: number | undefined;
+const {
+  logLines,
+  logLevel,
+  logDir,
+  logBytes,
+  logFileCount,
+  logFull,
+  confirmClearLog,
+  logFiltered,
+  startLogTimer,
+  stopLogTimer,
+  refreshLogs,
+  showFullLog,
+  backToTail,
+  openLogDir,
+  clearTodayLog,
+} = useLogViewer({ activeView: view, notify });
 async function refresh() {
   loading.value = true;
   try {
@@ -2666,6 +1976,7 @@ async function refresh() {
     document.documentElement.dataset.theme = settings.value.theme;
     // 界面语言：设置里选过就用选的，否则跟着系统走
     applyLang(settings.value.language);
+    void refreshGameRunning();
     void ensureBackdrop();
     // 首次拿到设置时按「恢复上次页面」回到上次停留的地方；只做一次，
     // 后面每次 refresh（装完模组、点重新扫描）都不该把用户从当前页踢走
@@ -2685,7 +1996,7 @@ async function refresh() {
       }
       // 没看过引导：等这一轮扫描把列表填出来再弹，否则「每一行」那步会找不到行。
       // 只在这里起一次，后续 refresh（装完模组、重新扫描）不再打扰。
-      if (!settings.value.onboarded) window.setTimeout(() => void startTour(), 900);
+      if (!settings.value.onboarded) onboardTimer = window.setTimeout(() => void startTour(), 900);
     }
     if (!settings.value.gamePath) {
       mods.value = [];
@@ -2811,11 +2122,74 @@ async function chooseGameDir() {
 const modSwitchBusy = ref(false);
 const launchBusy = ref(false);
 const skipLauncherBusy = ref(false);
+/* 游戏运行状态：后台定时问主进程（tasklist 查 Darktide.exe），启动按钮跟着变成「游戏运行中」并禁用。
+ * 另外启动成功后留一段短冷却：Steam / 启动器把 Darktide.exe 拉起来之前 tasklist 还查不到进程，
+ * 这段时间按钮保持「启动中…」，避免连点拉起两份游戏。 */
+const gameRunning = ref(false);
+const launchCooldown = ref(false);
+const GAME_POLL_MS = 3000;
+const LAUNCH_COOLDOWN_MS = 12000;
+let gamePollTimer = 0;
+let gamePollBusy = false;
+let launchCooldownTimer = 0;
+function clearLaunchCooldown(): void {
+  if (launchCooldownTimer) {
+    window.clearTimeout(launchCooldownTimer);
+    launchCooldownTimer = 0;
+  }
+  launchCooldown.value = false;
+}
+function startLaunchCooldown(): void {
+  if (launchCooldownTimer) window.clearTimeout(launchCooldownTimer);
+  launchCooldown.value = true;
+  launchCooldownTimer = window.setTimeout(() => {
+    launchCooldownTimer = 0;
+    launchCooldown.value = false;
+    void refreshGameRunning();
+  }, LAUNCH_COOLDOWN_MS);
+}
+async function refreshGameRunning(): Promise<void> {
+  if (gamePollBusy) return;
+  if (!settings.value?.gamePath) {
+    gameRunning.value = false;
+    return;
+  }
+  gamePollBusy = true;
+  try {
+    const status = await window.api.isGameRunning();
+    // 查询本身失败（tasklist 超时等）就保持上一次结论，不因为一次抖动把按钮解锁
+    if (!status?.ok) return;
+    gameRunning.value = Boolean(status.running);
+    if (gameRunning.value) clearLaunchCooldown();
+  } catch {
+    // 保持上一次状态
+  } finally {
+    gamePollBusy = false;
+  }
+}
+function refreshGameRunningIfVisible(): void {
+  if (document.visibilityState === 'visible') void refreshGameRunning();
+}
 /** 启动按钮的说明跟着「跳过启动器」和补丁状态一起变，别让两句话互相打架 */
 const launchTip = computed(() => {
+  if (gameRunning.value) return t('installed.gameRunningTip');
+  if (launchCooldown.value) return t('installed.launchPendingTip');
   const skip = Boolean(settings.value?.skipLauncher);
   if (modsOn.value) return t(skip ? 'installed.launchOnTipSkip' : 'installed.launchOnTip');
   return t(skip ? 'installed.launchOffTipSkip' : 'installed.launchOffTip');
+});
+const launchDisabled = computed(
+  () =>
+    !settings.value?.gamePath ||
+    launchBusy.value ||
+    skipLauncherBusy.value ||
+    gameRunning.value ||
+    launchCooldown.value,
+);
+const launchLabel = computed(() => {
+  if (gameRunning.value) return t('installed.gameRunning');
+  if (launchBusy.value || launchCooldown.value) return t('installed.launching');
+  return t('installed.launch');
 });
 /** 勾选/取消「跳过启动器」：只是把偏好写进本机配置，不动游戏目录 */
 async function setSkipLauncher(next: boolean): Promise<void> {
@@ -2869,15 +2243,23 @@ async function setModsEnabled(next: boolean): Promise<void> {
   }
 }
 async function launchGame(): Promise<void> {
-  if (launchBusy.value || skipLauncherBusy.value) return;
+  if (launchDisabled.value) return;
   launchBusy.value = true;
   try {
     const result = await window.api.launchGame();
     if (result.probe) probe.value = result.probe;
     if (!result.ok) {
-      notify(result.message ?? t('installed.launchFailed'), 'err', 7000);
+      if (result.code === 'running') {
+        gameRunning.value = true;
+        clearLaunchCooldown();
+      } else if (result.code === 'launching') {
+        startLaunchCooldown();
+      }
+      const blocked = result.code === 'running' || result.code === 'launching';
+      notify(result.message ?? t('installed.launchFailed'), blocked ? 'warn' : 'err', blocked ? 5000 : 7000);
       return;
     }
+    startLaunchCooldown();
     // 没打补丁还点了启动，要说清楚：这次进去是原版，不是 mod 出问题了
     if (probe.value && !probe.value.hasBundlePatch) {
       notify(t('installed.launchNoPatch'), 'warn', 7000);
@@ -3160,9 +2542,9 @@ async function ctxMoveBottom(): Promise<void> {
     notify(`${mod.folder} 是 DML 的框架目录，不需要也不能排进加载顺序`, 'err');
     return;
   }
-  // 目标位置用「当前顺序里的最后一个下标」；模组自己已经是最后一个就不动
+  // 目标位置用「当前顺序里的最后一个下标」（0-based）；mod.orderIndex 是 1-based（1..length），已经是最后一个就不动
   const last = orderMods.value.length - 1;
-  if (last < 0 || mod.orderIndex === last) return;
+  if (last < 0 || mod.orderIndex === orderMods.value.length) return;
   const result = await window.api.moveMod(mod.folder, last);
   if (!result.ok) {
     notify(result.message ?? '挪动失败', 'err');
@@ -3176,121 +2558,22 @@ async function ctxUninstall(): Promise<void> {
   ctxMenu.value = null;
   if (mod) await uninstall(mod);
 }
-/* ---------------- 已安装页批量启停 ---------------- */
-/** 勾选的目录名。只存名字，真正的可勾选项由 pickable 现算，筛选一变自动跟着变 */
-const picked = ref<string[]>([]);
-const bulkBusy = ref(false);
-/**
- * 行级操作的互斥锁：单个启停、↑↓ 挪位、依赖修复、卸载都读同一份磁盘顺序，
- * 并发会按旧数据算位置，结果挪一格或挪错。一次只让一个进来。
- */
-const rowBusy = ref(false);
-/** 只有登记在 mod_load_order.txt 里的模组才能启停，其余的连行都没有，没有可改的东西 */
-const pickable = computed(() => filtered.value.filter((m) => m.orderIndex !== null).map((m) => m.folder));
-/** 勾了但被筛选条件藏起来的项不算数，免得点了「禁用」动到看不见的模组 */
-const pickedValid = computed(() => picked.value.filter((folder) => pickable.value.includes(folder)));
-const allPicked = computed(() => pickable.value.length > 0 && pickable.value.every((f) => picked.value.includes(f)));
-const somePicked = computed(() => pickedValid.value.length > 0 && !allPicked.value);
-/** 范围选择的锚点：最后一次单击 / Ctrl 单击的那一行，Shift 连选从它算起 */
-const pickAnchor = ref<string | null>(null);
-function togglePick(folder: string): void {
-  pickAnchor.value = folder;
-  picked.value = picked.value.includes(folder)
-    ? picked.value.filter((f) => f !== folder)
-    : [...picked.value, folder];
-}
-/**
- * 行的鼠标多选，口径和 Windows 资源管理器一致：
- *  - 单击：详情切过去，批量选择清空，这一行成为锚点
- *  - Ctrl+单击：加选 / 减选；第一次 Ctrl 时会把锚点那行一起带上，所以「点 A 再 Ctrl 点 B」是选两行
- *  - Shift+单击：从锚点连到这一行（含两端），替换掉原来的批量选择；锚点不动，可以反复伸缩
- * 未登记进顺序文件的模组不能参与批量操作（批量条只认 pickable），Ctrl / Shift 时直接跳过它。
- */
-function onRowClick(mod: InstalledMod, ev: MouseEvent): void {
-  selected.value = mod.folder;
-  const idx = filtered.value.findIndex((m) => m.folder === mod.folder);
-  const anchorIdx = pickAnchor.value ? filtered.value.findIndex((m) => m.folder === pickAnchor.value) : -1;
-  // Shift 连选：锚点被筛选藏掉了就退化成普通单击
-  if (ev.shiftKey && anchorIdx >= 0 && idx >= 0) {
-    const from = Math.min(anchorIdx, idx);
-    const to = Math.max(anchorIdx, idx);
-    picked.value = filtered.value
-      .slice(from, to + 1)
-      .map((m) => m.folder)
-      .filter((f) => pickable.value.includes(f));
-    return;
-  }
-  if (ev.ctrlKey || ev.metaKey) {
-    if (!pickable.value.includes(mod.folder)) return;
-    const next = picked.value.includes(mod.folder)
-      ? picked.value.filter((f) => f !== mod.folder)
-      : [...picked.value, mod.folder];
-    const anchor = pickAnchor.value;
-    // 第一次 Ctrl：把上一次单击的那行也加进来，否则用户会少选一行
-    if (anchor && anchor !== mod.folder && pickable.value.includes(anchor) && !next.includes(anchor)) {
-      next.push(anchor);
-    }
-    picked.value = next;
-    pickAnchor.value = mod.folder;
-    return;
-  }
-  picked.value = [];
-  pickAnchor.value = mod.folder;
-}
-function togglePickAll(): void {
-  picked.value = allPicked.value ? [] : [...pickable.value];
-}
-function clearPick(): void {
-  picked.value = [];
-}
-async function bulkToggle(enabled: boolean): Promise<void> {
-  const names = pickedValid.value;
-  if (names.length === 0) return;
-  bulkBusy.value = true;
-  try {
-    const result = await window.api.setManyEnabled(names, enabled);
-    if (!result.ok) {
-      notify(result.message ?? '批量操作失败', 'err');
-      return;
-    }
-    const changed = result.changedNames?.length ?? 0;
-    const missing = result.missing?.length ?? 0;
-    let message = enabled ? `已启用 ${changed} 个模组（顺序文件已备份）` : `已禁用 ${changed} 个模组（顺序文件已备份）`;
-    // 没登记进顺序文件的模组改不了，这种情况得说清楚是哪几个，否则用户会以为漏了
-    if (missing > 0) message += `，${missing} 个不在加载顺序里没动`;
-    notify(message);
-    clearPick();
-    await refresh();
-  } finally {
-    bulkBusy.value = false;
-  }
-}
-async function bulkUninstall(): Promise<void> {
-  const names = pickedValid.value;
-  if (names.length === 0 || bulkBusy.value) return;
-  bulkBusy.value = true;
-  try {
-    // 确认框由主进程弹：一次列出全部清单，取消在左卸载在右
-    const result = await window.api.uninstallMany(names);
-    if (!result.ok) {
-      if (result.message !== '已取消') notify(result.message ?? '批量卸载失败', 'err');
-      return;
-    }
-    const failed = result.failed ?? [];
-    let message = `已卸载 ${result.removed ?? 0} 个，文件夹都在回收站`;
-    if (failed.length > 0) {
-      const head = failed.slice(0, 3).map((f) => f.folder).join(locale.value === 'zh' ? '、' : ', ');
-      message += `；${failed.length} 个没卸掉：${head}${failed.length > 3 ? '…' : ''}`;
-    }
-    notify(message, failed.length > 0 ? 'err' : 'ok', 6000);
-    // 详情面板正看着的模组被删了，留着会显示一个已经不存在的条目
-    if (selected.value && names.includes(selected.value)) selected.value = null;
-    clearPick();
-    await refresh();
-  } finally {
-    bulkBusy.value = false;
-  }
-}
+const {
+  picked,
+  bulkBusy,
+  rowBusy,
+  pickable,
+  pickedValid,
+  allPicked,
+  somePicked,
+  pickAnchor,
+  togglePick,
+  onRowClick,
+  togglePickAll,
+  clearPick,
+  bulkToggle,
+  bulkUninstall,
+} = useBulkSelection({ filtered, selected, locale, notify, refresh });
 /* ---------------- 分类标签 ----------------
  * 键是 mods/ 下的目录名（不是模组显示名）：改名、换版本都不影响标签归属。
  * 存储在主进程的 mod-tags.json，卸载时会顺手清掉，避免下次装同名模组带着旧分类。
@@ -4477,74 +3760,30 @@ const maskedKey = computed(() => {
 });
 /* ---------------- 翻译中心：试译与译文缓存 ---------------- */
 /** 试译框的默认值写成暗潮相关的一句，用户点开就知道该粘什么 */
-const TRIAL_SAMPLE = 'This mod restores the original reload speed of the Bolter.';
-const trialText = ref(TRIAL_SAMPLE);
-const trialOut = ref('');
-const trialErr = ref('');
-const trialBusy = ref(false);
-const trialMs = ref(0);
-const cacheStats = ref<{ count: number; bytes: number } | null>(null);
-const cacheBusy = ref(false);
-/** 清缓存是不可逆的，先问一次；取消在左、确认在右 */
-const cacheConfirmClear = ref(false);
-const cacheSizeText = computed(() => {
-  if (!cacheStats.value) return '—';
-  const kb = cacheStats.value.bytes / 1024;
-  return kb < 1 ? `${cacheStats.value.bytes} B` : `${kb.toFixed(1)} KB`;
+const {
+  trialText,
+  trialOut,
+  trialErr,
+  trialBusy,
+  trialMs,
+  cacheStats,
+  cacheBusy,
+  cacheConfirmClear,
+  cacheSizeText,
+  refreshCacheStats,
+  openTranslate,
+  runTrial,
+  clearTranslateCache,
+} = useTranslateCenter({
+  t,
+  notify,
+  setViewTranslate: () => { view.value = 'translate'; },
+  loadTranslation,
 });
-async function refreshCacheStats(): Promise<void> {
-  const result = await window.api.translateCacheStats();
-  if (result.ok) cacheStats.value = { count: result.count, bytes: result.bytes };
-}
-function openTranslate(): void {
-  view.value = 'translate';
-  void refreshCacheStats();
-  // 进页就拉一次状态：模型可能是在外面（另一窗口/上次运行）准备好的，不能只信启动时那一份
-  void loadTranslation();
-}
-// 设置页也要显示缓存条数，切到这两页时顺手取一次
 watch(view, (next) => {
   if (next === 'translate' || next === 'settings') void refreshCacheStats();
-  // 配额进设置页才查：每次盘点接口都算一次调用，没必要常驻轮询
   if (next === 'settings' && nexus.value.hasKey && !quota.value && !quotaBusy.value) void loadQuota();
 });
-async function runTrial(): Promise<void> {
-  const text = trialText.value.trim();
-  if (!text || trialBusy.value) return;
-  trialBusy.value = true;
-  trialErr.value = '';
-  trialOut.value = '';
-  const started = performance.now();
-  try {
-    const result = await window.api.translateText(text);
-    trialMs.value = Math.round(performance.now() - started);
-    if (!result.ok) {
-      trialErr.value = result.message ?? t('installed.errTranslate');
-      return;
-    }
-    trialOut.value = result.translation ?? '';
-    // 试译同样会写进缓存，条数跟着变
-    void refreshCacheStats();
-  } finally {
-    trialBusy.value = false;
-  }
-}
-async function clearTranslateCache(): Promise<void> {
-  if (cacheBusy.value) return;
-  cacheBusy.value = true;
-  try {
-    const result = await window.api.translateClearCache();
-    cacheConfirmClear.value = false;
-    if (!result.ok) {
-      notify('清空缓存失败', 'err');
-      return;
-    }
-    notify(`已清空 ${result.cleared} 条译文缓存`);
-    await refreshCacheStats();
-  } finally {
-    cacheBusy.value = false;
-  }
-}
 /* ---------------- 模组名称的中文译名 ----------------
  * 全自动：扫盘结果一落地（watch(mods)）就把没翻过的名字排进队，不需要用户点任何东西。
  * 前提是三个开关都成立 —— 翻译总开关开着、名称开关开着、填了有道密钥（见 namesOn）。
@@ -4556,29 +3795,6 @@ async function clearTranslateCache(): Promise<void> {
  * 这里存的是「这个名字长什么样」，启动时先读出来，列表第一帧就是中文，
  * 不用等排队重翻一遍。翻错的改词表后，栈里这份旧值会在下次覆盖时更新。
  */
-function readJsonCache(key: string): Record<string, string> {
-  try {
-    const raw = localStorage.getItem(key);
-    const parsed = raw ? JSON.parse(raw) : null;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof v === 'string') out[k] = v;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-function writeJsonCache(key: string, value: Record<string, string>, keep = 400): void {
-  try {
-    let entries = Object.entries(value);
-    if (entries.length > keep) entries = entries.slice(entries.length - keep);
-    localStorage.setItem(key, JSON.stringify(Object.fromEntries(entries)));
-  } catch {
-    // 配额满或隐私模式：写不进去只是下次要重翻，功能不受影响
-  }
-}
 const nameZh = ref<Record<string, string>>(readJsonCache('forge:nameZh'));
 let nameCacheTimer: ReturnType<typeof setTimeout> | undefined;
 watch(
@@ -4877,124 +4093,38 @@ async function setNamesTranslated(next: boolean): Promise<void> {
  * N 网返回的 summary 是英文原文。翻译额度按字符算，所以只翻卡片上能显示出来的前 160 个字符，
  * 全文留给详情页那套已有的简介翻译。译文按原文缓存（主进程 translate-cache.json），翻过一次就不再花额度。
  */
-const SUM_MAX_CHARS = 160;
-const sumZh = ref<Record<string, string>>(readJsonCache('forge:sumZh'));
-let sumCacheTimer: ReturnType<typeof setTimeout> | undefined;
-watch(
-  sumZh,
-  () => {
-    if (sumCacheTimer) clearTimeout(sumCacheTimer);
-    sumCacheTimer = setTimeout(() => writeJsonCache('forge:sumZh', sumZh.value, 300), 1200);
-  },
-  { flush: 'post' },
-);
-const sumQueue: string[] = [];
-const sumQueued = new Set<string>();
-/** 失败集合要响应式：否则翻失败后卡片一直停在「翻译中…」，不会回退到原文 */
-const sumFailed = reactive(new Set<string>());
-let sumPumping = false;
-/** 翻译是否可用：总开关开着且模型 / 密钥已就绪 */
 const translateReady = computed(() => translation.value.enabled && translation.value.configured);
-/** 是不是一整段英文（含中文的说明已经不用翻了） */
-function looksEnglish(text: string): boolean {
-  return /[A-Za-z]{3,}/.test(text) && !/[\u3400-\u9fff]/.test(text);
-}
-/**
- * 有些 N 网简介缓存里把中文译文拼在英文原文后面（「English... 中文...」），
- * 卡片只显示两行，前面一长段英文会把中文挤掉，看起来像没翻译。这种只留中文段。
- */
-function preferChineseTail(text: string): string {
-  const firstCjk = text.search(/[\u3400-\u9fff]/);
-  if (firstCjk < 80) return text;
-  const tail = text.slice(firstCjk);
-  return tail.length >= 20 ? tail : text;
-}
-function sumZhOf(summary: string | null | undefined): string {
-  const text = (summary ?? '').trim();
-  if (!text) return '';
-  // 英文界面看 N 网原文就够了：这里是英文站，翻译只对中文界面有意义
-  if (!zhUi.value) return text;
-  if (!translateReady.value) return text; // 总开关关掉，一律回英文
-  const zh = sumZh.value[text];
-  if (zh) return zh;
-  if (!looksEnglish(text)) return preferChineseTail(text);
-  if (sumFailed.has(text)) return text;
-  return t('installed.translating');
-}
-function enqueueSummaries(): void {
-  if (!zhUi.value) return; // 英文界面不排队，省额度
-  if (!translateReady.value) return;
-  const enqueue = (raw: string | null | undefined): void => {
-    const text = (raw ?? '').trim();
-    if (!text || !looksEnglish(text)) return;
-    if (sumZh.value[text] !== undefined || sumQueued.has(text) || sumFailed.has(text)) return;
-    sumQueued.add(text);
-    sumQueue.push(text);
-  };
-  for (const mod of browseList.value) enqueue(mod.summary);
-  // 诊断页互斥卡片的简介也走同一套缓存与队列：以前这里直接显示 N 网英文原文，
-  // 中文界面下只有名字翻了、简介还是英文。只翻冲突涉及的模组，不扩大额度消耗。
-  const byFolder = new Map(mods.value.map((mod) => [mod.folder.toLowerCase(), mod]));
-  for (const pair of rules.value?.conflicts ?? []) {
-    for (const folder of [pair.a, pair.b]) {
-      const mod = byFolder.get(folder.toLowerCase());
-      if (mod?.description) enqueue(mod.description.replace(/\s+/g, ' '));
-    }
-  }
-  void pumpSummaries();
-}
-async function pumpSummaries(): Promise<void> {
-  if (sumPumping) return;
-  sumPumping = true;
-  const batch: Record<string, string> = {};
-  try {
-    while (sumQueue.length > 0) {
-      // 排队期间切成英文：发现页用原文即可，剩下的不翻了
-      if (!zhUi.value) {
-        sumQueue.length = 0;
-        break;
-      }
-      // 名字比简介重要，先把名字那条队跑完，别让两套请求互相插队拖慢首屏
-      if (namePumping) {
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        continue;
-      }
-      const text = sumQueue.shift() as string;
-      try {
-        const result = await window.api.translateText(text.slice(0, SUM_MAX_CHARS));
-        const zh = result.ok ? (result.translation ?? '').trim() : '';
-        // 译文必须真有汉字，否则（接口原样返回、退化成一句话）宁可留英文
-        if (zh && /[\u3400-\u9fff]/.test(zh)) batch[text] = zh;
-        else sumFailed.add(text);
-      } catch {
-        sumFailed.add(text);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 30));
-    }
-  } finally {
-    sumPumping = false;
-    sumQueued.clear();
-    if (Object.keys(batch).length > 0) sumZh.value = { ...sumZh.value, ...batch };
-  }
-}
+const {
+  sumZhOf,
+  enqueueSummaries,
+  clearSummaryCache,
+  dispose: disposeSummaries,
+} = useSummaryTranslation({
+  zhUi,
+  translateReady,
+  browseList,
+  mods,
+  rules,
+  isNamePumping: () => namePumping,
+  t,
+});
 /* ---------------- 已安装页的显示方式 ----------------
  * list：表格，一屏能看 12 个，适合核对版本、顺序、大小；
  * card：卡片，封面占大头，适合挑模组、看图上有没有认出来。
  * 这属于纯界面偏好，不写进 settings.json（那是工具行为配置），放 localStorage 就够。
  */
 type ViewMode = 'list' | 'card';
-const viewMode = ref<ViewMode>(localStorage.getItem('forge:viewMode') === 'card' ? 'card' : 'list');
+const viewMode = ref<ViewMode>(safeStorageGet('forge:viewMode') === 'card' ? 'card' : 'list');
 function setViewMode(mode: ViewMode): void {
   viewMode.value = mode;
-  localStorage.setItem('forge:viewMode', mode);
+  safeStorageSet('forge:viewMode', mode);
 }
 /* ---------------- 模组封面图 ----------------
  * 列表左侧的图标原本是统一的 🧩。info.json 里写了 N 网链接的，主进程能从中解析出 modId
  * 去要封面（落盘缓存 30 天，第二次启动不再请求）；没写链接的继续显示方块。
  * 拉失败只是少个图标，不弹提示、不挡列表。
  */
-const covers = ref<Record<string, string>>({});
-let coversLoading = false;
+const { covers, loadCovers } = useModCovers(mods);
 
 /** 社区规则里的互斥冲突：把两侧模组补成「图标 + 中英文名 + 目录/作者 + 简介」的卡片数据 */
 interface ConflictModCard {
@@ -5030,26 +4160,6 @@ const conflictCards = computed(() => {
     b: cardOf(pair.b),
   }));
 });
-async function loadCovers(): Promise<void> {
-  if (coversLoading) return;
-  // 换了游戏目录之后，旧目录的封面键要清掉，否则同名文件夹会挂着上一份封面
-  const folders = new Set(mods.value.map((mod) => mod.folder));
-  const kept = Object.entries(covers.value).filter(([folder]) => folders.has(folder));
-  if (kept.length !== Object.keys(covers.value).length) covers.value = Object.fromEntries(kept);
-  const items = mods.value
-    .filter((mod) => Boolean(mod.homepage))
-    .map((mod) => ({ folder: mod.folder, homepage: mod.homepage }));
-  if (items.length === 0) return;
-  coversLoading = true;
-  try {
-    const result = await window.api.coversLoad(items);
-    if (result.ok && result.covers) covers.value = { ...covers.value, ...result.covers };
-  } catch {
-    // 封面属于锦上添花，失败了不打扰用户
-  } finally {
-    coversLoading = false;
-  }
-}
 /* ---------------- 用「最后填的 N 网链接」补全详情 ----------------
  * mods 目录里一半模组没有 info.json，或者作者只写了名字、简介空着。链接既然已经有了
  * （手填 / 装完自动认领 / info.json 的 homepage），就顺着它把名字、作者、简介取回来。
@@ -5460,185 +4570,31 @@ function nameOfFolder(folder: string | null): string {
  * 但「点导出 → 原生保存框 → 落盘」这一段没法自动验证，等把说明文案和首次使用的
  * 引导补齐再放开。逻辑和弹窗都留在原地，这里改成 true 就会重新出现。
  */
-const EXPORT_ENABLED = false;
-type ExportScope = 'all' | 'enabled' | 'picked';
-const exportPackOpen = ref(false);
-const exportTableOpen = ref(false);
-const exportPackScope = ref<ExportScope>('all');
-const exportTableScope = ref<ExportScope>('all');
-/** 整合包是否把模组文件本体打进去。关掉就只带清单与加载顺序，适合只交换配置 */
-const exportPackFiles = ref(true);
-const exportBusy = ref(false);
-
-/** 三种范围各自的模组集合：勾选范围里已经失效的目录会被 pickedValid 过滤掉。
- * 基准用 ownedMods（已去掉 dmf / base）：页面上一共几个，导出对话框就该显示几个，
- * 框架目录由 DML/DMF 自己分发，不该混进用户的模组包。 */
-function exportModsOf(scope: ExportScope): InstalledMod[] {
-  if (scope === 'enabled') return ownedMods.value.filter((mod) => mod.enabled);
-  if (scope === 'picked') return ownedMods.value.filter((mod) => pickedValid.value.includes(mod.folder));
-  return ownedMods.value;
-}
-
-function exportRowsOf(scope: ExportScope): ExportModRow[] {
-  return exportModsOf(scope).map((mod) => {
-    const linked = modLinks.value[mod.folder];
-    const modId = effectiveModId(mod);
-    // 每一项都重新拷贝成普通对象/普通数组：Vue 的响应式代理过不了 contextBridge 的结构化克隆，
-    // 直接丢过去只会得到「An object could not be cloned」
-    return {
-      folder: mod.folder,
-      name: mod.name,
-      version: mod.version,
-      author: mod.author,
-      enabled: mod.enabled,
-      orderIndex: mod.orderIndex,
-      bytes: mod.bytes,
-      requires: [...mod.requires],
-      loadAfter: [...mod.loadAfter],
-      nexus: modId === null ? null : { modId, url: linked?.url ?? mod.homepage ?? '' },
-      tags: [...tagsOf(mod.folder)],
-    };
-  });
-}
-
-/** 选中范围的大小：对话框上给个「共 N 个 · 约 X MB」，导出前心里有数 */
-function exportBytesOf(scope: ExportScope): number {
-  return exportModsOf(scope).reduce((sum, mod) => sum + (Number.isFinite(mod.bytes) ? mod.bytes : 0), 0);
-}
-
-/** 不到 1 MB 时按 KB 说：真实的小模组才几十 KB，写成「0.0 MB」等于没说话 */
-function exportSizeText(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return formatMb(bytes);
-}
-
-function exportScopeLabel(scope: ExportScope): string {
-  const n = exportModsOf(scope).length;
-  if (scope === 'enabled') return t('installed.exportScope.enabled', { n });
-  if (scope === 'picked') return t('installed.exportScope.picked', { n });
-  return t('installed.exportScope.all', { n });
-}
-
-/** 工具栏下拉的第一项：有勾选就默认导出勾选的，没勾选就是全部 */
-const EXPORT_MENU = computed(() => [
-  { label: t('installed.exportPack'), key: 'pack' },
-  { label: t('installed.exportTable'), key: 'table' },
-]);
-
-function openExportDialog(kind: 'pack' | 'table'): void {
-  const scope: ExportScope = pickedValid.value.length > 0 ? 'picked' : 'all';
-  // 一个模组都没有时不开弹窗：弹出来也是空的，还得再点一次才知道没东西可导
-  if (exportModsOf(scope).length === 0) {
-    notify(t('installed.exportEmpty'), 'err');
-    return;
-  }
-  if (kind === 'pack') {
-    exportPackScope.value = scope;
-    exportPackOpen.value = true;
-  } else {
-    exportTableScope.value = scope;
-    exportTableOpen.value = true;
-  }
-}
-
-async function runExportPack(): Promise<void> {
-  if (exportBusy.value) return;
-  const rows = exportRowsOf(exportPackScope.value);
-  if (rows.length === 0) {
-    notify(t('installed.exportEmpty'), 'err');
-    return;
-  }
-  exportBusy.value = true;
-  try {
-    const result = await window.api.exportModPack({
-      folders: rows.map((row) => row.folder),
-      includeFiles: exportPackFiles.value,
-      rows,
-    });
-    if (result.canceled) return; // 用户在保存框里点了取消，不算失败也不提示
-    if (!result.ok) {
-      notify(result.message ?? '导出失败', 'err');
-      return;
-    }
-    exportPackOpen.value = false;
-    notify(
-      t('installed.exportPackDone', {
-        name: result.name,
-        n: result.modCount ?? rows.length,
-        size: formatMb(result.bytes ?? 0),
-      }),
-      'ok',
-      6000,
-    );
-  } catch (err) {
-    notify((err as Error).message, 'err');
-  } finally {
-    exportBusy.value = false;
-  }
-}
-
-/** 表格的列：表头跟着界面语言走，列顺序和下面 exportTableRows 一一对应 */
-const EXPORT_TABLE_COLUMNS = [
-  'colName',
-  'colFolder',
-  'colVersion',
-  'colAuthor',
-  'colState',
-  'colOrder',
-  'colSize',
-  'colTags',
-  'colModId',
-  'colUrl',
-  'colRequires',
-  'colAfter',
-] as const;
-
-function exportTableHeaders(): string[] {
-  return EXPORT_TABLE_COLUMNS.map((key) => t(`installed.exportTableCols.${key}`));
-}
-
-function exportTableRows(scope: ExportScope): Array<Array<string | number | null>> {
-  return exportRowsOf(scope).map((row) => [
-    row.name,
-    row.folder,
-    row.version ?? '',
-    row.author ?? '',
-    row.enabled ? t('installed.exportTableCols.stateOn') : t('installed.exportTableCols.stateOff'),
-    row.orderIndex ?? '',
-    // 大小按 MB 保留一位，方便在表格里排序和对比
-    Number((row.bytes / 1024 / 1024).toFixed(1)),
-    row.tags.join(' / '),
-    row.nexus?.modId ?? '',
-    row.nexus?.url ?? '',
-    row.requires.join(' / '),
-    row.loadAfter.join(' / '),
-  ]);
-}
-
-async function runExportTable(): Promise<void> {
-  if (exportBusy.value) return;
-  const rows = exportTableRows(exportTableScope.value);
-  if (rows.length === 0) {
-    notify(t('installed.exportEmpty'), 'err');
-    return;
-  }
-  exportBusy.value = true;
-  try {
-    const result = await window.api.exportModTable({ headers: exportTableHeaders(), rows });
-    if (result.canceled) return;
-    if (!result.ok) {
-      notify(result.message ?? '导出失败', 'err');
-      return;
-    }
-    exportTableOpen.value = false;
-    notify(t('installed.exportTableDone', { name: result.name, n: result.rows ?? rows.length }), 'ok', 5000);
-  } catch (err) {
-    notify((err as Error).message, 'err');
-  } finally {
-    exportBusy.value = false;
-  }
-}
+const {
+  exportPackOpen,
+  exportTableOpen,
+  exportPackScope,
+  exportTableScope,
+  exportPackFiles,
+  exportBusy,
+  exportModsOf,
+  exportBytesOf,
+  exportSizeText,
+  exportScopeLabel,
+  EXPORT_MENU,
+  openExportDialog,
+  runExportPack,
+  exportTableHeaders,
+  runExportTable,
+} = useExport({
+  ownedMods,
+  pickedValid,
+  modLinks,
+  effectiveModId,
+  tagsOf,
+  t,
+  notify,
+});
 const linkEditFor = ref<string | null>(null);
 /** 链接弹窗标题下那行 mods/目录名；关窗时 linkEditFor 已清空，给出空串避免闪出 mods/null */
 const linkEditSub = computed(() => (linkEditFor.value ? `mods/${linkEditFor.value}` : ''));
@@ -5781,14 +4737,6 @@ watch(zhUi, (zh) => {
 });
 /* ---------- 外观：主题、背景壁纸、界面缩放 ---------- */
 /** 设置页色块卡片用；顺序就是顶栏轮转的顺序。name 存的是语言键，显示时再翻 */
-const THEME_META: { key: ThemeName; name: string; hint: string; bg: string; accent: string }[] = [
-  { key: 'dark', name: 'theme.dark', hint: 'theme.hint.dark', bg: '#0d0f12', accent: '#c9a24d' },
-  { key: 'light', name: 'theme.light', hint: 'theme.hint.light', bg: '#f2f0eb', accent: '#9a7626' },
-  { key: 'deep', name: 'theme.deep', hint: 'theme.hint.deep', bg: '#080d14', accent: '#4f9ec4' },
-  { key: 'tundra', name: 'theme.tundra', hint: 'theme.hint.tundra', bg: '#0b100e', accent: '#9ab55e' },
-  { key: 'dusk', name: 'theme.dusk', hint: 'theme.hint.dusk', bg: '#0e0a14', accent: '#a07fd0' },
-  { key: 'sand', name: 'theme.sand', hint: 'theme.hint.sand', bg: '#12100c', accent: '#d3a95a' },
-];
 const themeLabel = computed(() => {
   const meta = THEME_META.find((item) => item.key === currentTheme.value);
   return meta ? t(meta.name) : t('nav.settings');
@@ -5929,109 +4877,19 @@ async function setDesktop(patch: { trayOnClose?: boolean; autoLaunch?: boolean }
  * 现在一页只放同类设置，切页比滚屏快。搜索是第二道保险，
  * 输入时只过滤当前页，其余分页上有命中就在标签上点个圆点提示。
  */
-type SetTabKey = 'general' | 'appearance' | 'mods' | 'account' | 'keys' | 'storage' | 'about';
-/** 设置页左侧分页：icon 用图标名而不是字符，换主题/字体也不会变形 */
-const SET_TABS: { key: SetTabKey; name: string; icon: IconName; kw: string }[] = [
-  { key: 'general', name: 'settings.tabs.general', icon: 'settings', kw: '启动 恢复 上次 页面 窗口 托盘 关闭 开机 自启 后台 通知 位置 测试 提醒 弹出 角落 语言 language' },
-  { key: 'appearance', name: 'settings.tabs.appearance', icon: 'palette', kw: '主题 配色 色调 壁纸 背景 可见度 不透明度 缩放 界面 字号 皮肤 纯色 图片 大小' },
-  { key: 'mods', name: 'settings.tabs.mods', icon: 'puzzle', kw: '模组 游戏 目录 路径 mods 自动 安装 启用 更新 检查 配额 关联 n网 补全 链接 覆盖 回收站 搜索' },
-  { key: 'account', name: 'settings.tabs.account', icon: 'globe', kw: 'nexus 账号 key 密钥 配额 中文名 数据库 翻译 缓存 有道 离线 会员 引擎 资料库 导入 移除 每小时 每天' },
-  { key: 'keys', name: 'settings.tabs.keys', icon: 'keyboard', kw: '快捷键 键盘 ctrl shift 空格 删除 f5 esc home end 翻页 搜索 多选 上下 全选 设置' },
-  { key: 'storage', name: 'settings.tabs.storage', icon: 'trash', kw: '回收站 磁盘 空间 占用 容量 旧版本 清理 大小 剩余 删除 恢复 缓存 日志 清除 cache' },
-  { key: 'about', name: 'settings.tabs.about', icon: 'file', kw: '关于 版本 更新 electron chromium node 系统 数据目录 日志 环境 许可 声明 商标 第三方 版权' },
-];
-/** 界面语言三选一；label 存语言键，显示时再翻 */
-const LANG_OPTIONS: { key: LangSetting; label: string }[] = [
-  { key: 'auto', label: 'settings.language.auto' },
-  { key: 'zh', label: 'settings.language.zh' },
-  { key: 'en', label: 'settings.language.en' },
-];
-const setTab = ref<SetTabKey>('general');
-const setQuery = ref('');
-/** 模板里点标签走这个函数，避免依赖模板对 ref 的解包赋值行为 */
-function pickTab(key: SetTabKey): void {
-  setTab.value = key;
-}
-/** 搜索过滤：关键词串里按空格拆词，全部命中才算（"缩放 界面" 会同时缩小范围） */
-function setHit(kw: string): boolean {
-  const q = setQuery.value.trim().toLowerCase();
-  if (!q) return true;
-  const hay = kw.toLowerCase();
-  return q.split(/\s+/).every((w) => hay.includes(w));
-}
-/** 当前页没搜到、但别的分页有时，把那些分页列出来当跳转入口 */
-const setOtherHits = computed(() => {
-  const q = setQuery.value.trim().toLowerCase();
-  if (!q) return [];
-  const words = q.split(/\s+/);
-  return SET_TABS.filter((t) => t.key !== setTab.value && words.every((w) => t.kw.includes(w))).map((t) => ({
-    key: t.key,
-    name: t.name,
-    icon: t.icon,
-  }));
-});
-/**
- * 当前页一条都没命中时，自动跳到第一个有命中的分页。
- * 不这么做的话，用户在「常规」搜「缩放」只会看到一屏空白加一句「其他页也有匹配」，
- * 还得自己再点一下；跳过去是同一个结果，少一步。
- */
-watch(setQuery, (q) => {
-  if (!q.trim()) return;
-  const cur = SET_TABS.find((t) => t.key === setTab.value);
-  if (cur && setHit(cur.kw)) return;
-  const next = SET_TABS.find((t) => setHit(t.kw));
-  if (next && next.key !== setTab.value) setTab.value = next.key;
-});
-const TOAST_POS = [
-  { key: 'tl', name: 'toast.tl' },
-  { key: 'tr', name: 'toast.tr' },
-  { key: 'bl', name: 'toast.bl' },
-  { key: 'br', name: 'toast.br' },
-] as const;
-const currentToastPos = computed<Settings['toastPos']>(() => settings.value?.toastPos ?? 'br');
-async function setToastPos(pos: Settings['toastPos']): Promise<void> {
-  const result = await window.api.setPrefs({ toastPos: pos });
-  if (!result.ok || !result.settings) {
-    notify(t('settings.saveFailed'), 'err');
-    return;
-  }
-  settings.value = result.settings;
-  const label = t(TOAST_POS.find((p) => p.key === pos)?.name ?? 'toast.br');
-  // 立刻在新区位弹一条，不用去别的页面等自然通知
-  notify(t('settings.toastChanged', { name: label }), 'ok');
-}
-/** 启动时回到上次页面：开关本身存进 settings.json，页面名存 localStorage */
-async function setRestoreLastView(on: boolean): Promise<void> {
-  const result = await window.api.setPrefs({ restoreLastView: on });
-  if (!result.ok || !result.settings) {
-    notify('保存设置失败', 'err');
-    return;
-  }
-  settings.value = result.settings;
-  notify(on ? '已开启：下次启动回到这次停留的页面' : '已关闭：每次启动都从「已安装」进入');
-}
-/** 界面语言：存盘 + 立刻切换，不重启 */
-const currentLanguage = computed<LangSetting>(() => settings.value?.language ?? 'auto');
-async function setLanguage(lang: LangSetting): Promise<void> {
-  const result = await window.api.setPrefs({ language: lang });
-  if (!result.ok || !result.settings) {
-    notify(t('settings.language.name') + '：' + t('common.save'), 'err');
-    return;
-  }
-  // 不写回 settings，界面里的当前语言就永远停在旧值上 —— 选中的那个不会亮
-  settings.value = result.settings;
-  applyLang(lang);
-}
-const VIEW_KEYS = ['installed', 'order', 'browse', 'diag', 'translate', 'settings'] as const;
-/** 只在首次拿到设置时恢复一次，后续 refresh 不再抢用户的页面 */
 let viewRestored = false;
-watch(view, (next) => {
-  try {
-    localStorage.setItem('dtf.lastView', next);
-  } catch {
-    // 隐私模式 / 存储被禁用时忽略，导航本身不受影响
-  }
-});
+const {
+  setTab,
+  setQuery,
+  pickTab,
+  setHit,
+  setOtherHits,
+  currentToastPos,
+  setToastPos,
+  setRestoreLastView,
+  currentLanguage,
+  setLanguage,
+} = useSettingsNav({ settings, view, t, notify });
 /* ---------------- 新手引导 ----------------
  * 首次启动自动弹一次，跳过也算看过；之后从 设置 → 常规 → 新手引导 重看。
  *
@@ -6039,268 +4897,43 @@ watch(view, (next) => {
  * 再用 box-shadow 把窗口其余部分压暗，一个元素就能画出「镂空」效果。
  * 这类一次性功能不值得多背一个依赖。
  */
-interface TourStep {
-  key: string;
-  title: string;
-  /** 文案里带 <b>，内容全部是本文件里的常量，不接任何外部输入 */
-  html: string;
-  /** 进入这一步前先切到哪个页面 */
-  view?: (typeof VIEW_KEYS)[number];
-  tab?: SetTabKey;
-  /** 需要高亮的元素；找不到（比如还没装模组）就不高亮，卡片居中 */
-  target?: string;
-}
-const TOUR_STEPS: TourStep[] = [
-  {
-    key: 'welcome',
-    title: 'tour.s.welcome.title',
-    html: 'tour.s.welcome.html',
-  },
-  {
-    key: 'gamedir',
-    view: 'installed',
-    target: '[data-tour="gamedir"]',
-    title: 'tour.s.gamedir.title',
-    html: 'tour.s.gamedir.html',
-  },
-  {
-    key: 'install',
-    target: '[data-tour="install"]',
-    title: 'tour.s.install.title',
-    html: 'tour.s.install.html',
-  },
-  {
-    key: 'row',
-    // 列表视图指一行，卡片视图指一张卡：同一个「每一行能做些什么」的说法两边都成立
-    target: '.trow, .mcard',
-    title: 'tour.s.row.title',
-    html: 'tour.s.row.html',
-  },
-  {
-    key: 'check',
-    target: '[data-tour="check"]',
-    title: 'tour.s.check.title',
-    html: 'tour.s.check.html',
-  },
-  {
-    key: 'order',
-    view: 'order',
-    target: '.orow',
-    title: 'tour.s.order.title',
-    html: 'tour.s.order.html',
-  },
-  {
-    key: 'rail',
-    view: 'installed',
-    target: '[data-tour="rail"]',
-    title: 'tour.s.rail.title',
-    html: 'tour.s.rail.html',
-  },
-  {
-    key: 'done',
-    title: 'tour.s.done.title',
-    html: 'tour.s.done.html',
-  },
+const TOUR_STEPS: TourStep<(typeof VIEW_KEYS)[number], SetTabKey>[] = [
+  { key: 'welcome', title: 'tour.s.welcome.title', html: 'tour.s.welcome.html' },
+  { key: 'gamedir', view: 'installed', target: '[data-tour="gamedir"]', title: 'tour.s.gamedir.title', html: 'tour.s.gamedir.html' },
+  { key: 'install', target: '[data-tour="install"]', title: 'tour.s.install.title', html: 'tour.s.install.html' },
+  { key: 'row', target: '.trow, .mcard', title: 'tour.s.row.title', html: 'tour.s.row.html' },
+  { key: 'check', target: '[data-tour="check"]', title: 'tour.s.check.title', html: 'tour.s.check.html' },
+  { key: 'order', view: 'order', target: '.orow', title: 'tour.s.order.title', html: 'tour.s.order.html' },
+  { key: 'rail', view: 'installed', target: '[data-tour="rail"]', title: 'tour.s.rail.title', html: 'tour.s.rail.html' },
+  { key: 'done', title: 'tour.s.done.title', html: 'tour.s.done.html' },
 ];
-const tourOpen = ref(false);
-const tourIndex = ref(0);
-const tourRect = ref<{ x: number; y: number; w: number; h: number } | null>(null);
-/**
- * 目标怎么等都等不到（比如列表里还一个模组都没有，`.trow` 根本不存在）。
- * 这时候别再憋着不显示，退回居中把话说完。
- */
-const tourFallback = ref(false);
-/** 引导会把页面切来切去，结束时要回到进来之前那一页 */
-let tourReturnView: (typeof VIEW_KEYS)[number] | null = null;
-/** 连点「下一步」时，上一轮还没跑完的定位要作废，否则会把旧坐标盖回来 */
-let tourToken = 0;
-const tourStep = computed<TourStep | null>(() => TOUR_STEPS[tourIndex.value] ?? null);
-const tourIsLast = computed(() => tourIndex.value >= TOUR_STEPS.length - 1);
-/**
- * 引导第 4 步（一行能做什么）和第 6 步（拖顺序）讲的是列表里的行，
- * 可刚装好的用户一个模组都没有，`.trow` / `.orow` 根本不存在，高亮框落空、讲解悬空。
- * 所以这两步在对应列表为空时铺几行示例：只在引导打开期间渲染，纯展示
- * （pointer-events: none），不进筛选、不进批量、不参与任何写操作，关掉引导立刻消失。
- */
-const TOUR_DEMO_ROWS = [
-  { folder: 'dml', name: 'Darktide Mod Loader', version: '26.06.24', latest: null as string | null, author: 'Darktide Modders', bytes: 1_350_000, order: 1 },
-  { folder: 'dmf', name: 'Darktide Mod Framework', version: '26.10.22', latest: '26.11.03', author: 'Darktide Modders', bytes: 28_600_000, order: 2 },
-];
-const TOUR_DEMO_ORDER = [
-  { folder: 'dml', name: 'Darktide Mod Loader' },
-  { folder: 'dmf', name: 'Darktide Mod Framework' },
-];
-/** 列表里一条真实行都看不到（没装模组，或筛选筛空了）才让示例顶上去 */
-const tourDemoRows = computed(() => tourOpen.value && viewMode.value === 'list' && filtered.value.length === 0);
-const tourDemoOrder = computed(() => tourOpen.value && orderMods.value.length === 0);
-/**
- * 量一次目标并写坐标。元素不在、或还是 0 尺寸，就返回 false 让调用方再等。
- *
- * 已经在视口里的元素不滚动：引导是从上往下走的，多数目标本来就看得见，
- * 无谓地滚一下只会让画面自己抖一次。
- */
-function placeTour(selector: string): boolean {
-  const el = document.querySelector<HTMLElement>(selector);
-  if (!el) return false;
-  const before = el.getBoundingClientRect();
-  if (before.width === 0 && before.height === 0) return false;
-  const visible = before.top >= 8 && before.bottom <= window.innerHeight - 8;
-  if (!visible) {
-    el.scrollIntoView({ block: 'center', inline: 'nearest' });
-    const after = el.getBoundingClientRect();
-    if (after.width === 0 && after.height === 0) return false;
-    tourRect.value = { x: after.left, y: after.top, w: after.width, h: after.height };
-    return true;
-  }
-  tourRect.value = { x: before.left, y: before.top, w: before.width, h: before.height };
-  return true;
-}
-/**
- * 量高亮位置。
- *
- * 顺序很重要：先同步试一次，命中就立刻定位 —— 目标大多已经在页面上，
- * 白等一百多毫秒，用户看到的就是卡片先在屏幕正中站一下再飞过去。
- * 只有列表（.trow）这种要等扫描结果的，才走后面的重试。
- */
-async function measureTour(): Promise<void> {
-  const token = ++tourToken;
-  tourRect.value = null;
-  tourFallback.value = false;
-  const step = tourStep.value;
-  if (!step?.target) return;
-  await nextTick();
-  if (token !== tourToken) return;
-  if (placeTour(step.target)) return;
-  // 异步扫描出来的目标：给几次重试（每次 260ms），最多等将近 1 秒
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 140 : 260));
-    if (token !== tourToken) return;
-    if (placeTour(step.target)) return;
-  }
-  // 实在没有这个元素：卡片居中把这一步讲完，而不是一直藏着
-  if (token === tourToken) tourFallback.value = true;
-}
-async function goTourStep(next: number): Promise<void> {
-  const index = Math.max(0, Math.min(TOUR_STEPS.length - 1, next));
-  tourIndex.value = index;
-  const step = TOUR_STEPS[index];
-  if (step?.view && view.value !== step.view) view.value = step.view;
-  if (step?.tab) setTab.value = step.tab;
-  await measureTour();
-}
-async function startTour(): Promise<void> {
-  if (tourOpen.value) return;
-  tourReturnView = view.value;
-  tourOpen.value = true;
-  await goTourStep(0);
-}
-/** 关掉引导并记住「看过了」；设置里重看不会重复写盘 */
-async function endTour(): Promise<void> {
-  if (!tourOpen.value) return;
-  tourOpen.value = false;
-  tourRect.value = null;
-  tourFallback.value = false;
-  tourToken += 1;
-  if (tourReturnView) view.value = tourReturnView;
-  tourReturnView = null;
-  if (settings.value?.onboarded) return;
-  // 存盘失败只是下次还会弹一遍，不值得弹错误打断用户
-  const result = await window.api.setPrefs({ onboarded: true }).catch(() => null);
-  if (result?.ok && result.settings) settings.value = result.settings;
-}
-async function tourNext(): Promise<void> {
-  if (tourIsLast.value) await endTour();
-  else await goTourStep(tourIndex.value + 1);
-}
-async function tourPrev(): Promise<void> {
-  if (tourIndex.value <= 0) return;
-  await goTourStep(tourIndex.value - 1);
-}
-/** 窗口大小变了要重新量：高亮框用的是绝对坐标，不重算就错位 */
-function onTourResize(): void {
-  if (tourOpen.value) void measureTour();
-}
-function onTourKey(event: KeyboardEvent): void {
-  if (!tourOpen.value) return;
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    void endTour();
-  } else if (event.key === 'ArrowRight' || event.key === 'Enter') {
-    event.preventDefault();
-    void tourNext();
-  } else if (event.key === 'ArrowLeft') {
-    event.preventDefault();
-    void tourPrev();
-  }
-}
-/** 高亮框比目标大 6px，看着不那么贴边 */
-const tourHoleStyle = computed(() => {
-  const r = tourRect.value;
-  if (!r) return {};
-  const pad = 6;
-  return {
-    left: `${Math.max(0, r.x - pad)}px`,
-    top: `${Math.max(0, r.y - pad)}px`,
-    width: `${r.w + pad * 2}px`,
-    height: `${r.h + pad * 2}px`,
-  };
+const {
+  tourOpen,
+  tourIndex,
+  tourRect,
+  tourFallback,
+  tourStep,
+  tourIsLast,
+  tourDemoRows,
+  tourDemoOrder,
+  tourHoleStyle,
+  tourCardStyle,
+  startTour,
+  endTour,
+  tourNext,
+  tourPrev,
+  mount: mountTour,
+  unmount: unmountTour,
+} = useTour({
+  steps: TOUR_STEPS,
+  view,
+  setTab,
+  settings,
+  viewMode,
+  filteredCount: computed(() => filtered.value.length),
+  orderModCount: computed(() => orderMods.value.length),
 });
-/** 卡片默认贴在目标下方；下方放不下就翻到上方，左右夹在窗口里 */
-const tourCardStyle = computed(() => {
-  const r = tourRect.value;
-  if (!r) return {};
-  const CARD_W = 360;
-  const CARD_H = 220;
-  const MARGIN = 16;
-  const GAP = 16;
-  /*
-   * 竖长的目标（左侧导航栏就是典型：一列按钮，几百像素高）不能上下挤：
-   * 贴下面放不下、翻到上面又会落在列表表头上，几乎整张卡都压在内容上。
-   * 这种情况横着放到目标右边，垂直方向跟目标顶端对齐 —— 卡片只压住内容区左侧一条，
-   * 被讲的导航栏仍然完整露在旁边。
-   */
-  const tall = r.h > window.innerHeight * 0.5;
-  const roomRight = window.innerWidth - (r.x + r.w) - GAP - MARGIN;
-  if (tall && roomRight >= CARD_W) {
-    // 纵向跟目标中点对齐，避开列表表头和第一行 —— 那里通常是用户正在读的内容
-    const centered = r.y + r.h / 2 - CARD_H / 2;
-    const top = Math.min(Math.max(MARGIN, centered), window.innerHeight - CARD_H - MARGIN);
-    return { left: `${r.x + r.w + GAP}px`, top: `${top}px`, width: `${CARD_W}px` };
-  }
-  const maxLeft = Math.max(MARGIN, window.innerWidth - CARD_W - MARGIN);
-  const left = Math.min(Math.max(MARGIN, r.x + r.w / 2 - CARD_W / 2), maxLeft);
-  const below = r.y + r.h + GAP;
-  const top =
-    below + CARD_H > window.innerHeight - MARGIN ? Math.max(MARGIN, r.y - GAP - CARD_H) : below;
-  return { left: `${left}px`, top: `${top}px`, width: `${CARD_W}px` };
-});
-/* ---------- 磁盘占用 ---------- */
-const diskInfo = ref<{ drive: string; total: number; free: number } | null>(null);
-async function loadDiskInfo(): Promise<void> {
-  const result = await window.api.diskUsage();
-  diskInfo.value = result.ok
-    ? { drive: result.drive ?? '', total: result.total ?? 0, free: result.free ?? 0 }
-    : null;
-}
-/** 磁盘条的四段：模组、回收站、其他已用、空闲。总量拿不到时整块不渲染 */
-const diskSegments = computed(() => {
-  const d = diskInfo.value;
-  if (!d || d.total <= 0) return null;
-  const modsBytes = ownedMods.value.reduce((sum, m) => sum + (m.bytes ?? 0), 0);
-  const trash = trashBytes.value;
-  const used = d.total - d.free;
-  return {
-    total: d.total,
-    free: d.free,
-    mods: modsBytes,
-    trash,
-    other: Math.max(0, used - modsBytes - trash),
-  };
-});
-function diskPct(value: number, total: number): string {
-  if (total <= 0) return '0%';
-  return `${Math.min(100, (value / total) * 100).toFixed(2)}%`;
-}
+const { diskInfo, diskSegments, loadDiskInfo, diskPct } = useDiskUsage(ownedMods, trashBytes);
 /* ---------- 设置页：分类缓存清理 ----------
  * 每种缓存都可以单独勾选；只删可重建的缓存与日志，不动模组、顺序、设置、密钥、
  * 关联、手改信息、规则包、模组中文名库与回收站。真正删文件只发生在主进程白名单里。
@@ -6418,14 +5051,7 @@ function clearRendererTranslationCaches(): void {
   nameQueued.clear();
   nameFailed.clear();
   nameZh.value = {};
-  if (sumCacheTimer) {
-    clearTimeout(sumCacheTimer);
-    sumCacheTimer = undefined;
-  }
-  sumQueue.length = 0;
-  sumQueued.clear();
-  sumFailed.clear();
-  sumZh.value = {};
+  clearSummaryCache();
   try {
     localStorage.removeItem('forge:nameZh');
     localStorage.removeItem('forge:sumZh');
@@ -6518,123 +5144,34 @@ watch(setTab, (tab) => {
   }
   if (tab === 'about' && !appInfo.value) void loadAppInfo();
 });
-/* ---------- 自动更新：状态全部来自主进程推送，渲染层不自己推断 ---------- */
-const updState = ref<UpdateState>({ status: 'idle' });
-const appVersion = ref('0.1.0');
-const updateLabel = computed(() => {
-  const s = updState.value;
-  if (s.status === 'checking') return t('installed.status.updateChecking');
-  if (s.status === 'downloading') return t('installed.status.downloading', { percent: s.percent });
-  if (s.status === 'available') return t('installed.status.available', { version: s.version });
-  if (s.status === 'ready') return t('installed.status.ready', { version: s.version });
-  if (s.status === 'latest') return t('installed.status.latest', { version: s.version });
-  return `v${appVersion.value}`;
-});
-const updateDot = computed(() => updState.value.status === 'available' || updState.value.status === 'ready');
-/** 「关于」页那颗按钮：顶栏那颗要显示版本号，这里只说明点下去会发生什么 */
-/** 按钮文案：返回语言键，模板里再 t()，这样中英文都跟着设置走 */
-const updateBtnLabel = computed(() => {
-  const s = updState.value;
-  if (s.status === 'checking') return 'settings.rows.updChecking';
-  if (s.status === 'downloading') return t('settings.rows.updDownloading', { n: s.percent });
-  if (s.status === 'available') return 'settings.rows.updAvailable';
-  if (s.status === 'ready') return 'settings.rows.updReady';
-  // latest / dev 都是「再点一次没有新东西」，按钮只说动作，状态交给上面的说明
-  if (s.status === 'latest') return 'settings.rows.updLatest';
-  return 'settings.rows.updCheck';
-});
-const updateHint = computed(() => {
-  const s = updState.value;
-  if (s.status === 'available') return t('settings.rows.updHintAvailable', { v: s.version });
-  if (s.status === 'ready') return t('settings.rows.updHintReady');
-  if (s.status === 'dev') return t('settings.rows.updHintDev');
-  return t('settings.rows.updCheck');
-});
-async function onUpdateClick() {
-  const s = updState.value;
-  if (s.status === 'available') {
-    // 先让人看清这版改了什么，下载按钮放在更新日志弹窗里，别一按就闷头拉几百兆
-    openChangelog(s.version);
-    return;
-  }
-  if (s.status === 'ready') {
-    await window.api.installUpdate();
-    return;
-  }
-  const r = await window.api.checkUpdate();
-  updState.value = r.state;
-  appVersion.value = r.version;
-  if (r.state.status === 'latest') notify(`已经是最新版本 v${r.state.version}`);
-  if (r.state.status === 'dev') notify('开发模式不检查更新，打包安装后才会生效');
-  if (r.state.status === 'error') notify(r.state.message, 'err');
-}
+const {
+  updState,
+  appVersion,
+  updateLabel,
+  updateDot,
+  updateBtnLabel,
+  updateHint,
+  onUpdateClick,
+} = useAutoUpdate({ t, notify, openChangelog: (version) => openChangelog(version) });
 /* ---------- 更新日志 ----------
  * 两个入口共用一份数据：顶栏发现新版本时点开的是「这一版」，关于页点开的是完整的按版本列表。
  * 正文优先用 GitHub Release 里的说明（发版时就是人写给用户看的那几句），
  * 拿不到再退回仓库里随包带的 CHANGELOG，保证离线也有东西看。
  */
-const changelogOpen = ref(false);
-/** 打开时聚焦的版本号：新版本弹窗传具体版本，关于页传空表示「从头看」 */
-const changelogFocus = ref<string | null>(null);
-function kindLabel(kind: ChangeKind): string {
-  if (kind === 'add') return t('changelog.kindAdd');
-  if (kind === 'fix') return t('changelog.kindFix');
-  return t('changelog.kindTweak');
-}
-function itemText(item: ChangeItem): string {
-  return zhUi.value ? item.zh : item.en;
-}
-/** 打包进程序的版本列表：草稿排在最前，同时标出「当前版本」 */
-const changelogList = computed<{ entry: ChangeVersion; isCurrent: boolean }[]>(() =>
-  changelogSorted().map((entry) => ({ entry, isCurrent: compareVersion(entry.version, appVersion.value) === 0 })),
-);
-/** 新版本那一版的更新内容：Release 说明 → 随包日志 → 空 */
-const pendingNotes = computed<{ version: string; items: ChangeItem[]; fromRelease: boolean } | null>(() => {
-  const s = updState.value;
-  if (s.status !== 'available' && s.status !== 'ready') return null;
-  const fromRelease = s.status === 'available' ? parseReleaseNotes(s.notes) : [];
-  if (fromRelease.length > 0) return { version: s.version, items: fromRelease, fromRelease: true };
-  const local = changelogOf(s.version);
-  return { version: s.version, items: local?.items ?? [], fromRelease: false };
-});
-/** 关于页那一行的小结：只放前三条，剩下的让用户点进弹窗看 */
-const pendingNotesBrief = computed(() => (pendingNotes.value ? pendingNotes.value.items.slice(0, 3) : []));
-function openChangelog(version?: string): void {
-  changelogFocus.value = version ?? null;
-  changelogOpen.value = true;
-}
-function closeChangelog(): void {
-  changelogOpen.value = false;
-  changelogFocus.value = null;
-}
-/** 弹窗里的「下载更新」：先关掉弹窗，进度交给顶栏那颗按钮显示 */
-async function onUpdateDownload(): Promise<void> {
-  if (updState.value.status !== 'available') return;
-  closeChangelog();
-  updState.value = await window.api.downloadUpdate().then((r) => r.state);
-}
-async function onUpdateInstall(): Promise<void> {
-  if (updState.value.status !== 'ready') return;
-  await window.api.installUpdate();
-}
-/** 弹窗里的版本顺序：有聚焦版本就只看它，没有就列全部（当前版本高亮） */
-const changelogView = computed(() => {
-  const focus = changelogFocus.value;
-  if (!focus) return changelogList.value;
-  // 点的是「要装的那一版」时，正文用 Release 说明为准：作者刚写的那几句话最贴版本，
-  // 随包的日志可能是还没补的旧稿。没有 Release 说明就退回随包条目
-  const pending = pendingNotes.value;
-  if (pending && pending.items.length > 0 && compareVersion(pending.version, focus) === 0) {
-    return [
-      {
-        entry: { version: pending.version, date: changelogOf(pending.version)?.date ?? '', items: pending.items } as ChangeVersion,
-        isCurrent: false,
-      },
-    ];
-  }
-  const hit = changelogList.value.filter((v) => compareVersion(v.entry.version, focus) === 0);
-  return hit.length > 0 ? hit : changelogList.value;
-});
+const {
+  changelogOpen,
+  changelogFocus,
+  kindLabel,
+  itemText,
+  changelogList,
+  pendingNotes,
+  pendingNotesBrief,
+  openChangelog,
+  closeChangelog,
+  onUpdateDownload,
+  onUpdateInstall,
+  changelogView,
+} = useChangelog({ updState, appVersion, zhUi, t });
 /** 第一段：选包（可多选）+ 体检，把结果摊给用户看，不落盘 */
 async function startInstall() {
   const picked = await window.api.pickArchives();
@@ -6753,56 +5290,16 @@ async function confirmInstall() {
     installing.value = false;
   }
 }
-/* 拖拽：dragenter/dragleave 会成对乱序触发（子元素也算离开），所以用计数而不是布尔 */
-const dragging = ref(false);
-let dragDepth = 0;
-function carriesFiles(e: DragEvent): boolean {
-  return Array.from(e.dataTransfer?.types ?? []).includes('Files');
-}
-function onDragEnter(e: DragEvent) {
-  if (!carriesFiles(e)) return;
-  e.preventDefault();
-  dragDepth += 1;
-  dragging.value = true;
-}
-function onDragOver(e: DragEvent) {
-  if (!carriesFiles(e)) return;
-  // 不拦截默认行为，Electron 会把整个窗口导航到那个文件
-  e.preventDefault();
-  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-}
-function onDragLeave(e: DragEvent) {
-  if (!carriesFiles(e)) return;
-  dragDepth = Math.max(0, dragDepth - 1);
-  if (dragDepth === 0) dragging.value = false;
-}
-async function onDrop(e: DragEvent) {
-  if (!carriesFiles(e)) return;
-  e.preventDefault();
-  dragDepth = 0;
-  dragging.value = false;
-  const paths = Array.from(e.dataTransfer?.files ?? [])
-    .map((file) => window.api.getPathForFile(file))
-    .filter((path): path is string => Boolean(path));
-  if (paths.length === 0) {
-    notify('没拿到文件路径，用「安装模组」按钮选包吧', 'err');
-    return;
-  }
-  // 拖单个 json 进来：按文件名分流，zip 永远走安装
-  // - mod_database.json → 模组资料库（中文名、作者、分类）
-  // - 其余（mandatory_obsolete_incompatible_dependencies.json 等）→ 社区规则包
-  // 两份都是 json，只能靠名字认；认错了主进程会回一句「里面没有…」，用户换个文件即可
-  if (paths.length === 1 && paths[0].toLowerCase().endsWith('.json')) {
-    const name = (paths[0].split(/[\\/]/).pop() ?? '').toLowerCase();
-    if (name.includes('mod_database')) {
-      await importModDb(paths[0]);
-    } else {
-      await importRulesPack(paths[0]);
-    }
-    return;
-  }
-  await showPlan(paths);
-}
+const {
+  dragging,
+  mount: mountFileDragDrop,
+  unmount: unmountFileDragDrop,
+} = useFileDragDrop({
+  onMissingPaths: () => notify('没拿到文件路径，用「安装模组」按钮选包吧', 'err'),
+  onImportModDb: (path) => importModDb(path),
+  onImportRulesPack: (path) => importRulesPack(path),
+  onShowPlan: (paths) => showPlan(paths),
+});
 async function uninstall(mod: InstalledMod) {
   if (rowBusy.value) return;
   rowBusy.value = true;
@@ -6963,6 +5460,10 @@ let offProgress: (() => void) | null = null;
 let offAutoLinked: (() => void) | null = null;
 onMounted(async () => {
   void refresh();
+  // 游戏运行状态轮询：只在窗口可见时查，切回窗口/重新聚焦立刻补查一次
+  gamePollTimer = window.setInterval(refreshGameRunningIfVisible, GAME_POLL_MS);
+  window.addEventListener('focus', refreshGameRunningIfVisible);
+  document.addEventListener('visibilitychange', refreshGameRunningIfVisible);
   // 上次检查的快照：先让「可更新 / 未关联」按旧结论显示，联网检查只负责覆盖（issue #2 第 3 条）
   void hydrateUpdateCache();
   void loadPendingPicks();
@@ -7013,15 +5514,11 @@ onMounted(async () => {
   rulesAutoInterval = window.setInterval(() => {
     void checkRulesUpdate(true);
   }, 60 * 60 * 1000);
-  window.addEventListener('dragenter', onDragEnter);
-  window.addEventListener('dragover', onDragOver);
-  window.addEventListener('dragleave', onDragLeave);
-  window.addEventListener('drop', onDrop);
+  mountFileDragDrop();
   window.addEventListener('click', closeFileMenu);
   window.addEventListener('keydown', onGlobalKey);
   // 引导自己的键：Esc 跳过、← → 翻页。挂在 window 上是因为遮罩层里没有可聚焦元素
-  window.addEventListener('keydown', onTourKey);
-  window.addEventListener('resize', onTourResize);
+  mountTour();
   // 列表行数变化（筛选、搜索、装卸模组）也要重算；放在这里是为了让所有 computed 先就位
   watch(
     () => filtered.value.length,
@@ -7029,11 +5526,7 @@ onMounted(async () => {
   );
   // 列表高度会随详情面板开合、uiScale、窗口大小变化，浮动滚动条的长度得跟着重算
   await nextTick();
-  syncTableSb();
-  if (tbodyEl.value && typeof ResizeObserver !== 'undefined') {
-    sbResizeObserver = new ResizeObserver(() => syncTableSb());
-    sbResizeObserver.observe(tbodyEl.value);
-  }
+  attachTableSb();
 });
 onUnmounted(() => {
   offNxm?.();
@@ -7042,21 +5535,27 @@ onUnmounted(() => {
   offlineProgressOff?.();
   offAutoLinked?.();
   stopLogTimer();
+  window.clearInterval(gamePollTimer);
+  window.clearTimeout(launchCooldownTimer);
+  window.removeEventListener('focus', refreshGameRunningIfVisible);
+  document.removeEventListener('visibilitychange', refreshGameRunningIfVisible);
   window.clearTimeout(updateTimer);
   window.clearTimeout(rulesAutoTimer);
   window.clearInterval(rulesAutoInterval);
-  window.removeEventListener('dragenter', onDragEnter);
-  window.removeEventListener('dragover', onDragOver);
-  window.removeEventListener('dragleave', onDragLeave);
-  window.removeEventListener('drop', onDrop);
+  window.clearTimeout(flashSettingTimer);
+  window.clearTimeout(orderFlashTimer);
+  if (ctxHoverTimer) clearTimeout(ctxHoverTimer);
+  if (nameCacheTimer) clearTimeout(nameCacheTimer);
+  if (nameFlushTimer) clearTimeout(nameFlushTimer);
+  disposeSummaries();
+  unmountFileDragDrop();
   window.removeEventListener('click', closeFileMenu);
   window.removeEventListener('keydown', onGlobalKey);
-  window.removeEventListener('keydown', onTourKey);
-  window.removeEventListener('resize', onTourResize);
-  sbResizeObserver?.disconnect();
-  sbResizeObserver = null;
-  window.clearTimeout(sbIdleTimer);
-  if (nameFlushTimer) clearTimeout(nameFlushTimer);
+  unmountTour();
+  window.clearTimeout(onboardTimer);
+  disposeTableSb();
+  disposeLightbox();
+  disposeToasts();
 });
 /* ---------------- 键盘快捷键 ----------------
  * 口径：
@@ -9012,12 +7511,14 @@ function onGlobalKey(event: KeyboardEvent): void {
               </label>
               <AppButton size="md"
                 variant="primary"
-                :disabled="!settings?.gamePath || launchBusy || skipLauncherBusy"
+                class="launch-btn"
+                :class="{ 'launch-running': gameRunning }"
+                :disabled="launchDisabled"
                 :title="launchTip"
                 @click="launchGame"
               >
-                <Icon name="play" :size="14" />
-                {{ launchBusy ? t('installed.launching') : t('installed.launch') }}
+                <Icon :name="gameRunning ? 'gamepad' : 'play'" :size="14" />
+                {{ launchLabel }}
               </AppButton>
               <!-- 跳过启动器：只影响这个按钮的启动方式，不改游戏文件，所以放在按钮旁边随手可切 -->
               <label

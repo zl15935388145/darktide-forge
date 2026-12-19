@@ -125,6 +125,17 @@ export function planGameLaunch(input: { skipLauncher: boolean; appId: string | n
 }
 
 /**
+ * 解析 `tasklist /FI "IMAGENAME eq Darktide.exe" /NH` 的输出。
+ *
+ * 只看真正以进程名开头的一行（默认表格是 `Darktide.exe  1234 ...`，CSV 是
+ * `"Darktide.exe","1234",...`），不能全串匹配 substrings：
+ * 系统语言不同时无结果提示文案会变，但真正命中的进程名始终在行首。
+ */
+export function tasklistShowsGame(output: string): boolean {
+  return /^\s*"?Darktide\.exe"?(?=[,\s]|$)/im.test(output);
+}
+
+/**
  * 「跳过启动器」时自己给 Darktide.exe 带的参数。
  *
  * 必须和暗潮启动器实际传给 Darktide.exe 的参数保持一致（启动器日志里的

@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dtkitPatchArgs, parseSteamAppId, PATCH_TOOL_CANDIDATES, planGameLaunch, planModToggle, SKIP_LAUNCHER_ARGS, steamLaunchUrl } from '../core/gamePatch.ts';
+import { dtkitPatchArgs, parseSteamAppId, PATCH_TOOL_CANDIDATES, planGameLaunch, planModToggle, SKIP_LAUNCHER_ARGS, steamLaunchUrl, tasklistShowsGame } from '../core/gamePatch.ts';
 import type { ModToggleInput } from '../core/gamePatch.ts';
 
 const base: ModToggleInput = {
@@ -107,4 +107,17 @@ test('跳过启动器：参数与暗潮启动器实际传的一致，不硬编�
     SKIP_LAUNCHER_ARGS.every((arg) => !arg.startsWith('--backend-')),
     '不要再传 --backend-*-service-url',
   );
+});
+
+test('进程检测：只认行首真正的 Darktide.exe，不被提示文案或相似进程名骗到', () => {
+  assert.equal(tasklistShowsGame('Darktide.exe                  14280 Console                    1    612,345 K\n'), true);
+  assert.equal(tasklistShowsGame('"Darktide.exe","14280","Console","1","612,345 K"\n'), true);
+  assert.equal(
+    tasklistShowsGame('INFO: No tasks are running which match the specified criteria.\n'),
+    false,
+  );
+  assert.equal(tasklistShowsGame('信息: 没有运行的任务匹配指定标准。\n'), false);
+  assert.equal(tasklistShowsGame('NotDarktide.exe               1234 Console                    1    10,000 K\n'), false);
+  assert.equal(tasklistShowsGame('tasklist.exe                  1234 Console                    1    10,000 K\n'), false);
+  assert.equal(tasklistShowsGame(''), false);
 });

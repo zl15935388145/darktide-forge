@@ -8,7 +8,7 @@
  * 3. 所有写盘走 writeFileAtomic，先留 .bak 再 rename，断电不会留下半个文件。
  */
 import { copyFile, mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { OrderEntry, OrderIssue } from './types.ts';
 import { isReservedFolder } from './reserved.ts';
 
@@ -614,34 +614,59 @@ export function findUnlisted(entries: OrderEntry[], folders: string[]): OrderIss
  * 原子写 + 备份。
  * 顺序文件写坏了游戏直接起不来，所以这里不接受「直接覆盖」这种写法。
  */
+const writeLocks = new Map<string, Promise<unknown>>();
+
+function writeLockKey(file: string): string {
+  const abs = resolve(file);
+  return process.platform === 'win32' ? abs.toLowerCase() : abs;
+}
+
+/** 同一路径的写入严格串行，防止并发 IPC 同时写 .bak 和 rename 造成丢更新 */
+function withWriteLock<T>(file: string, task: () => Promise<T>): Promise<T> {
+  const key = writeLockKey(file);
+  const prev = writeLocks.get(key) ?? Promise.resolve();
+  const next = prev.then(task, task);
+  const tail = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  writeLocks.set(key, tail);
+  void tail.then(() => {
+    if (writeLocks.get(key) === tail) writeLocks.delete(key);
+  });
+  return next;
+}
+
 export async function writeFileAtomic(file: string, content: string, options: { backup?: boolean } = {}): Promise<{ backupPath: string | null }> {
-  const dir = dirname(file);
-  await mkdir(dir, { recursive: true });
+  return withWriteLock(file, async () => {
+    const dir = dirname(file);
+    await mkdir(dir, { recursive: true });
 
-  let backupPath: string | null = null;
-  const exists = await stat(file).then(() => true).catch(() => false);
-  if (exists && options.backup !== false) {
-    backupPath = `${file}.bak`;
-    await copyFile(file, backupPath);
-  }
-
-  const tmp = join(dir, `.${Date.now()}-${Math.random().toString(16).slice(2)}.tmp`);
-  try {
-    const handle = await open(tmp, 'w');
-    try {
-      await handle.writeFile(content, 'utf8');
-      await handle.sync();
-    } finally {
-      await handle.close();
+    let backupPath: string | null = null;
+    const exists = await stat(file).then(() => true).catch(() => false);
+    if (exists && options.backup !== false) {
+      backupPath = `${file}.bak`;
+      await copyFile(file, backupPath);
     }
-    await rename(tmp, file);
-  } catch (err) {
-    // 写盘或换名任何一步失败都不能留下 .tmp 垃圾文件
-    await rm(tmp, { force: true }).catch(() => {});
-    throw err;
-  }
 
-  return { backupPath };
+    const tmp = join(dir, `.${Date.now()}-${Math.random().toString(16).slice(2)}.tmp`);
+    try {
+      const handle = await open(tmp, 'w');
+      try {
+        await handle.writeFile(content, 'utf8');
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await rename(tmp, file);
+    } catch (err) {
+      // 写盘或换名任何一步失败都不能留下 .tmp 垃圾文件
+      await rm(tmp, { force: true }).catch(() => {});
+      throw err;
+    }
+
+    return { backupPath };
+  });
 }
 
 export async function readTextFile(file: string): Promise<string | null> {

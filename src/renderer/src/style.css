@@ -658,6 +658,16 @@ button:disabled {
   color: var(--brass-2);
 }
 
+/* 游戏运行中：这颗按钮承担的是状态提示而不是「不可用」，保持满对比，
+   用绿色（与状态点一致）区分「正在运行」和「没检测到进程」 */
+.launch-group .launch-running.n-button--disabled {
+  opacity: 1;
+  cursor: default;
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 48%, transparent);
+  background: color-mix(in srgb, var(--ok) 14%, var(--panel-2));
+}
+
 /* 跳过启动器：比模组总开关轻一层，是一行小勾选，不跟主按钮抢视线 */
 .skip-launcher {
   display: inline-flex;

@@ -12,6 +12,8 @@ const api = {
    * 返回里的 probe 是操作完后磁盘上的真实状态，界面以它为准。
    */
   setModsEnabled: (enabled: boolean) => ipcRenderer.invoke('game:setMods', enabled),
+  /** 当前是否有 Darktide.exe 在运行（界面按钮状态轮询用） */
+  isGameRunning: () => ipcRenderer.invoke('game:running') as Promise<{ ok: boolean; running: boolean }>,
   /** 启动游戏：优先交给 Steam，失败再直启 exe */
   launchGame: () => ipcRenderer.invoke('game:launch'),
   scanMods: () => ipcRenderer.invoke('mods:scan'),
