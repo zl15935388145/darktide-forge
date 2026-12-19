@@ -29,6 +29,17 @@ export interface ChangeVersion {
 
 export const CHANGELOG: ChangeVersion[] = [
   {
+    version: '0.5.1',
+    date: '2026-12-19',
+    items: [
+      {
+        kind: 'fix',
+        zh: '自动更新弹窗把更新日志显示成原始 HTML 标签的问题：现在正确按「新增 / 调整 / 修复」分组显示，并去掉末尾的覆盖安装提示。',
+        en: 'The update dialog showed raw HTML tags for release notes; changes now group under Added / Changed / Fixed without the trailing upgrade hint.',
+      },
+    ],
+  },
+  {
     version: '0.5.0',
     date: '2026-12-19',
     items: [
@@ -74,18 +85,18 @@ export const CHANGELOG: ChangeVersion[] = [
       },
       {
         kind: 'fix',
-        zh: '修复手动禁用模组后跑到「未登记」的问题：顺序文件里的 -- 目录名 禁用行现在始终算作已登记。',
-        en: 'Fixed a disabled mod showing up under Unregistered: -- folder disabled rows in the load order file are now always treated as registered.',
+        zh: '手动禁用模组后跑到「未登记」的问题：顺序文件里的 -- 目录名 禁用行现在始终算作已登记。',
+        en: 'A manually disabled mod no longer shows up under Unregistered: -- folder disabled rows in the load order file always count as registered.',
       },
       {
         kind: 'fix',
-        zh: '修复「已标记链接」筛选混入自动补全模组的问题，现在只显示手动关联的 N 网链接。',
-        en: 'Fixed the Manually linked filter also counting auto-filled links; it now shows only hand-linked Nexus URLs.',
+        zh: '「已标记链接」筛选混入自动补全模组的问题，现在只显示手动关联的 N 网链接。',
+        en: 'The Manually linked filter no longer counts auto-filled links and shows only hand-linked Nexus URLs.',
       },
       {
         kind: 'fix',
-        zh: '修复并发读写配置、缓存与加载顺序时可能被旧数据覆盖，以及安装 / 卸载后扫描结果不及时刷新的隐患。',
-        en: 'Fixed stale data overwriting newer settings, caches or load order during concurrent writes, and scan results not refreshing promptly after installs or uninstalls.',
+        zh: '并发读写配置、缓存与加载顺序时可能被旧数据覆盖，以及安装 / 卸载后扫描结果不及时刷新的隐患。',
+        en: 'Stale data could overwrite newer settings, caches or load order during concurrent writes, and scan results now refresh promptly after installs or uninstalls.',
       },
     ],
   },
@@ -184,18 +195,64 @@ const KIND_BY_HEADING: { re: RegExp; kind: ChangeKind }[] = [
   { re: /^(修复|修正|fixes|bug ?fixes?)[:：]?$/i, kind: 'fix' },
 ];
 
+function decodeEntities(text: string): string {
+  return text.replace(/&(#x?[0-9a-f]+|amp|lt|gt|quot|apos|nbsp);/gi, (match, entity: string) => {
+    const name = entity.toLowerCase();
+    if (name === 'amp') return '&';
+    if (name === 'lt') return '<';
+    if (name === 'gt') return '>';
+    if (name === 'quot') return '"';
+    if (name === 'apos') return "'";
+    if (name === 'nbsp') return ' ';
+    if (name.startsWith('#')) {
+      const hex = name.startsWith('#x');
+      const code = Number.parseInt(name.slice(hex ? 2 : 1), hex ? 16 : 10);
+      if (code >= 0 && code <= 0x10ffff) return String.fromCodePoint(code);
+    }
+    return match;
+  });
+}
+
 /**
- * 把 GitHub Release 正文（Markdown）拆成条目。
+ * electron-updater 的 GitHub provider 从 releases.atom 取 releaseNotes，
+ * 拿到的不是 Markdown 而是 GitHub 渲染后的 HTML（<h3>新增</h3><ul><li>…</li></ul>）。
+ * 这里先按块级标签还原成带小标题和列表符的逐行文本，再交给同一套规则解析。
+ */
+function htmlReleaseToLines(raw: string): string[] {
+  let html = decodeEntities(raw);
+  // 「---」是发版说明后的覆盖安装提示，不算更新条目
+  const ruleAt = html.search(/<hr\b[^>]*\/?>/i);
+  if (ruleAt >= 0) html = html.slice(0, ruleAt);
+  html = html
+    .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, _level: string, inner: string) => `\n### ${inner.replace(/<[^>]+>/g, '')}\n`)
+    .replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_, inner: string) => `\n- ${inner.replace(/<[^>]+>/g, '')}\n`)
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:p|div|ul|ol)\s*>/gi, '\n')
+    .replace(/<[^>]+>/g, '');
+  return html
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+}
+
+/**
+ * 把 GitHub Release 正文（Markdown 或 atom feed 的 HTML）拆成条目。
  *
  * 发布时我们按「### 新增 / ### 调整 / ### 修复」加分条写，所以这里认三种线索：
  * 小标题切换当前分类、行首关键字决定单条分类、其余分条归到「调整」。
  * 不追求完整 Markdown 解析 —— 画不出粗体链接反而更整齐，正文按纯文本显示。
  */
 export function parseReleaseNotes(raw: string, fallbackKind: ChangeKind = 'tweak'): ChangeItem[] {
+  const source = String(raw ?? '');
+  const isHtml = /<(?:h[1-6]|ul|ol|li|p|br|hr)\b[^>]*>/i.test(source);
+  const lines = isHtml ? htmlReleaseToLines(source) : source.split(/\r?\n/);
   const out: ChangeItem[] = [];
   let current: ChangeKind = fallbackKind;
-  for (const line of String(raw ?? '').split(/\r?\n/)) {
-    const text = line.trim().replace(/^#+\s*/, '').replace(/^[-*•]\s*/, '').trim();
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (!isHtml && /^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) break; // 覆盖安装提示分隔线，后面的段落不算条目
+    const text = trimmed.replace(/^#+\s*/, '').replace(/^[-*•]\s*/, '').trim();
     if (!text) continue;
     // 小标题：只切分类，自己不占一条
     const heading = KIND_BY_HEADING.find((h) => h.re.test(text));
@@ -203,7 +260,7 @@ export function parseReleaseNotes(raw: string, fallbackKind: ChangeKind = 'tweak
       current = heading.kind;
       continue;
     }
-    if (/^#{1,6}\s/.test(line.trim())) continue; // 版本号之类的大标题丢掉
+    if (/^#{1,6}\s/.test(trimmed)) continue; // 版本号之类的大标题丢掉
     let kind = current;
     let body = text;
     for (const p of KIND_BY_PREFIX) {

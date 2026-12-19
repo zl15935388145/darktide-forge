@@ -72,3 +72,6 @@ publish:
   owner: zl15935388145
   repo: darktide-forge
   releaseType: release
+# 把更新日志直接写进 latest.yml：GitHub Releases 的 atom feed 给的是 HTML，靠它解析会在客户端露出标签
+releaseInfo:
+  releaseNotesFile: build/release-notes.md

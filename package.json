@@ -1,6 +1,6 @@
 {
   "name": "darktide-forge",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "Warhammer 40,000: Darktide 模组管理器",
   "author": "Darktide Forge contributors",
@@ -17,8 +17,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && vue-tsc --noEmit -p tsconfig.web.json",
     "test": "node --experimental-strip-types --test src/test/*.test.ts",
     "i18n:check": "node scripts/check-i18n.mjs",
-    "dist": "electron-vite build && electron-builder --win nsis",
-    "dist:publish": "electron-vite build && electron-builder --win nsis --publish always"
+    "notes": "node --experimental-strip-types scripts/build-release-notes.mjs",
+    "dist": "electron-vite build && npm run notes && electron-builder --win nsis",
+    "dist:publish": "electron-vite build && npm run notes && electron-builder --win nsis --publish always"
   },
   "dependencies": {
     "@huggingface/transformers": "^3.8.1",
