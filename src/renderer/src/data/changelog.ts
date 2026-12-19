@@ -29,6 +29,67 @@ export interface ChangeVersion {
 
 export const CHANGELOG: ChangeVersion[] = [
   {
+    version: '0.5.0',
+    date: '2026-12-19',
+    items: [
+      {
+        kind: 'add',
+        zh: '启动游戏前自动检测游戏是否正在运行：运行中按钮显示「游戏运行中」并禁用，退出后自动恢复；连点或 Steam / 启动器拉起前的空窗期也不会重复启动第二份游戏。',
+        en: 'Launch guard: the app detects a running Darktide.exe, shows “Game running” and disables the launch button until the game exits; rapid clicks or the window before Steam or the launcher starts the game can no longer open a second copy.',
+      },
+      {
+        kind: 'add',
+        zh: '诊断页互斥冲突改成左右双卡片：双方模组图标可点击放大，配中文简介与一键禁用，一眼看清是哪两个模组冲突。',
+        en: 'Conflict cards in Diagnostics now show both mods side by side: clickable cover icons that zoom, translated summaries and a quick Disable action make it obvious which two mods clash.',
+      },
+      {
+        kind: 'add',
+        zh: '设置页新增分类型缓存清理：可勾选要清理的缓存（封面、N 网详情、翻译、日志等），清理前说明影响并二次确认。',
+        en: 'Storage cleanup in Settings: pick which cache types to clear (covers, Nexus details, translations, logs and more), with a clear explanation of what gets removed and a confirmation step.',
+      },
+      {
+        kind: 'add',
+        zh: '已安装页新增「手动标记」筛选，只看手动关联 N 网链接的模组；未关联且搜索无结果的模组会明确标出「无结果」。',
+        en: 'New Manually linked filter on Installed mods: show only mods whose Nexus link was set by hand; unlinked mods with no search results now carry an explicit No match mark.',
+      },
+      {
+        kind: 'tweak',
+        zh: '诊断页冲突模组简介优先显示中文译文，中英混排的旧缓存也能取到中文段；窄窗口下卡片自动纵向排列。',
+        en: 'Conflict summaries prefer the Chinese translation, including older mixed Chinese/English cache entries, and the cards stack vertically in narrow windows.',
+      },
+      {
+        kind: 'tweak',
+        zh: '未关联模组区分「还没搜过」与「N 网无结果」，后者在列表和详情里都有标记，不再反复自动搜索。',
+        en: 'Unlinked mods now distinguish “not searched yet” from “no results on Nexus”, marked in both the list and the details panel so they are not searched over and over.',
+      },
+      {
+        kind: 'tweak',
+        zh: '暂时移除社区规则页「发现规则误标或漏标？提交规则纠错」入口，待后续再维护反馈渠道。',
+        en: 'Removed the “Report a rule mistake” entry from the community rules section for now; a feedback channel will return later.',
+      },
+      {
+        kind: 'tweak',
+        zh: '性能与流畅度：模组扫描结果按修改时间缓存并合并并发请求，安装 / 卸载后自动失效；已安装页与加载顺序页预计算行数据，模组多时滚动、切换和刷新更跟手。',
+        en: 'Performance: mod scans are cached by modification time, concurrent scans are merged and installs/uninstalls invalidate the cache; Installed mods and Load order precompute row data so scrolling, switching and refreshing stay responsive with many mods.',
+      },
+      {
+        kind: 'fix',
+        zh: '修复手动禁用模组后跑到「未登记」的问题：顺序文件里的 -- 目录名 禁用行现在始终算作已登记。',
+        en: 'Fixed a disabled mod showing up under Unregistered: -- folder disabled rows in the load order file are now always treated as registered.',
+      },
+      {
+        kind: 'fix',
+        zh: '修复「已标记链接」筛选混入自动补全模组的问题，现在只显示手动关联的 N 网链接。',
+        en: 'Fixed the Manually linked filter also counting auto-filled links; it now shows only hand-linked Nexus URLs.',
+      },
+      {
+        kind: 'fix',
+        zh: '修复并发读写配置、缓存与加载顺序时可能被旧数据覆盖，以及安装 / 卸载后扫描结果不及时刷新的隐患。',
+        en: 'Fixed stale data overwriting newer settings, caches or load order during concurrent writes, and scan results not refreshing promptly after installs or uninstalls.',
+      },
+    ],
+  },
+  {
     version: '0.4.0',
     date: '2026-12-17',
     items: [
